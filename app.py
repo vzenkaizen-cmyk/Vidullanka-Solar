@@ -4,7 +4,7 @@ import re
 import io 
 import json 
 import base64
-import uuid 
+import uuid
 import hashlib
 import hmac
 import smtplib
@@ -4366,7 +4366,8 @@ def grass_cutting_page(db, user, plant):
 
             with zone_cols[zone_index % 5]:
                 zone_done = bool(traces) and all(bool(saved_checks.get(trace, False)) for trace in traces)
-                st.markdown(f"**{zone}**  \n{'🟢 Completed' if zone_done else '🔴 Pending'}")
+                st.markdown(f"**{zone}**")
+                st.caption("🟢 Completed" if zone_done else "🔴 Pending")
                 worker_names = st.multiselect(
                     "Workers / Supervisors", worker_choices,
                     default=[name for name in saved_workers if name in worker_choices],
@@ -4422,7 +4423,8 @@ def grass_cutting_page(db, user, plant):
                 saved_worker_name = ""
 
             with cols[i % 5]:
-                st.markdown(f"**{zone}**  \n{'🟢 Completed' if done else '🔴 Pending'}")
+                st.markdown(f"**{zone}**")
+                st.caption("🟢 Completed" if done else "🔴 Pending")
                 worker_options = worker_options_for_plant(plant, db, first_names_only=True)
                 saved_workers = [name.strip() for name in saved_worker_name.split(",") if name.strip() and name.strip().upper() != "R"]
                 worker_choices = list(dict.fromkeys(saved_workers + worker_options))
@@ -7222,8 +7224,11 @@ def retrieve_mdp_sop_context(question, pages, limit=4):
     # equipment/inspection topic. This prevents matching unrelated pages that
     # merely repeat common words such as "maintenance" or "inspection".
     topic_headings = [
-        (("function responsibilities", "functions", "responsibilities", "duties"), ("function responsibilities",)),
-        (("location responsibilities", "site locations", "locations"), ("location responsibilities",)),
+        (("function-wise responsibilities", "function wise responsibilities", "function responsibilities", "functions"), ("function responsibilities",)),
+        (("location-wise responsibilities", "location wise responsibilities", "location responsibilities", "site locations"), ("location responsibilities",)),
+        (("engineering department responsibilities", "engineering department duties"), ("engineering department responsibilities", "engineering responsibilities")),
+        (("supervisor and site staff duties", "supervisor responsibilities", "site staff duties"), ("supervisor and site staff duties", "supervisor responsibilities")),
+        (("relevant roles and designations", "roles and designations"), ("roles and designations", "responsible persons")),
         (("a/c", "air conditioning", "air-conditioning", "ac maintenance"), ("a/c maintenance", "air-conditioning maintenance")),
         (("inverter",), ("inverters inspection", "inverter inspection")),
         (("panel inspection", "pv panel inspection"), ("panel inspection",)),
@@ -7241,10 +7246,32 @@ def retrieve_mdp_sop_context(question, pages, limit=4):
     # grass cutting. Do not substitute a different procedure for those requests.
     if "panel cleaning" in lower_question or "grass cutting" in lower_question or "weeding" in lower_question:
         return []
+    broad_responsibility = (
+        any(term in lower_question for term in ("responsibil", "duties", "roles"))
+        and any(term in lower_question for term in (
+            "all", "overall", "every", "complete", "summary", "summarise",
+            "summarize", "how to do", "tell me", "explain",
+        ))
+        and not any(term in lower_question for term in (
+            "function-wise", "function wise", "location-wise", "location wise",
+            "engineering department", "supervisor and site staff",
+            "relevant roles",
+        ))
+    )
     heading_targets = []
     for triggers, headings in topic_headings:
         if any(trigger in lower_question for trigger in triggers):
             heading_targets.extend(headings)
+
+    if broad_responsibility:
+        heading_targets = [
+            "function responsibilities",
+            "location responsibilities",
+            "engineering department responsibilities",
+            "supervisor and site staff duties",
+            "roles and designations",
+        ]
+
     if heading_targets:
         page_texts = {}
         for item in pages:
@@ -7258,22 +7285,33 @@ def retrieve_mdp_sop_context(question, pages, limit=4):
                 for h in heading_targets
             ):
                 anchors.append(page_no)
+
         if anchors:
-            anchor = min(anchors)
-            # Use the SOP number in the page header to find the exact section end.
             def _header_sop(page_body):
-                found = re.search(r"SOP\s*#\s*:\s*(VLL\s*[\\/ ]*\s*MDP\s*[\\/ ]*\s*SOP\s*[-_/ ]*\s*\d+)", page_body, re.I)
+                found = re.search(
+                    r"SOP\s*#\s*:\s*(VLL\s*[\\/ ]*\s*MDP\s*[\\/ ]*\s*SOP\s*[-_/ ]*\s*\d+)",
+                    page_body,
+                    re.I,
+                )
                 return re.sub(r"\s+", "", found.group(1)).lower() if found else None
-            anchor_code = _header_sop(page_texts.get(anchor, ""))
-            section_page_numbers = []
-            for page_no in sorted(p for p in page_texts if p >= anchor):
-                if page_no > anchor and anchor_code:
-                    current_code = _header_sop(page_texts[page_no])
-                    if current_code and current_code != anchor_code:
-                        break
-                section_page_numbers.append(page_no)
-            return [dict(item, _relevance=1.0) for item in pages
-                    if item.get("page") in section_page_numbers]
+
+            selected_pages = set()
+            ordered_pages = sorted(page_texts)
+            for anchor in sorted(set(anchors)):
+                anchor_code = _header_sop(page_texts.get(anchor, ""))
+                for page_no in (p for p in ordered_pages if p >= anchor):
+                    if page_no > anchor and anchor_code:
+                        current_code = _header_sop(page_texts[page_no])
+                        if current_code and current_code != anchor_code:
+                            break
+                    selected_pages.add(page_no)
+
+            return [
+                dict(item, _relevance=1.0)
+                for item in pages
+                if item.get("page") in selected_pages
+            ]
+
 
     # Add only close technical synonyms so ordinary questions map to the
     # terminology used in the MDP SOP without broadening into unrelated topics.
@@ -7770,7 +7808,12 @@ ANSWER QUALITY REQUIREMENTS
 5. Clearly distinguish what the SOP explicitly states from what it does not
    specify. Never guess a responsible person, frequency, threshold, setting,
    approval, or technical instruction.
-6. If the user asks a broad question, give a useful complete answer. If the
+6. If the user asks a broad or overall question about responsibilities,
+   identify and explain every relevant responsibility group supported by the
+   retrieved SOP sections (including function-wise, location-wise, engineering,
+   supervisor/site staff, and role/designation details where present). Do not
+   return only one responsibility group when the user asks for all responsibilities.
+   If the user asks another broad question, give a useful complete answer. If the
    question is ambiguous in a way that changes the procedure, explain the
    ambiguity and ask one focused clarification at the end.
 7. Keep the answer focused on the current topic. Do not answer a follow-up as
@@ -7913,6 +7956,13 @@ def _solar_sop_followup_query(topic_context, selected_option):
         "cleaning steps and procedure": "cleaning steps sequence procedure",
         "control measures and safety": "safety precautions control measures hazards PPE",
         "responsible person and duties": "responsibilities responsible personnel duties",
+        "function-wise responsibilities": "function-wise responsibilities",
+        "function wise responsibilities": "function-wise responsibilities",
+        "location-wise responsibilities": "location-wise responsibilities",
+        "location wise responsibilities": "location-wise responsibilities",
+        "engineering department responsibilities": "engineering department responsibilities",
+        "supervisor and site staff duties": "supervisor and site staff duties",
+        "relevant roles and designations": "relevant roles and designations",
         "inspection procedure": "inspection procedure steps",
         "inspection checklist": "inspection checklist items",
         "recording and reporting": "inspection recording report records",
@@ -7943,8 +7993,11 @@ def _solar_sop_followup_query(topic_context, selected_option):
         "තොග පාලනය": "inventory control",
         "ආපසු භාරදීම සහ බැහැර කිරීම": "returns and disposal",
         "තොග වාර්තාකරණය සහ විශ්ලේෂණය": "inventory reporting and analysis",
-        "කාර්යයන් අනුව වගකීම්": "function responsibilities",
-        "ස්ථාන අනුව වගකීම්": "location responsibilities",
+        "කාර්යයන් අනුව වගකීම්": "function-wise responsibilities",
+        "ස්ථාන අනුව වගකීම්": "location-wise responsibilities",
+        "ඉංජිනේරු දෙපාර්තමේන්තුවේ වගකීම්": "engineering department responsibilities",
+        "අධීක්ෂක සහ ස්ථාන කාර්ය මණ්ඩලයේ රාජකාරි": "supervisor and site staff duties",
+        "අදාළ තනතුරු සහ වගකීම්": "relevant roles and designations",
     }
     intent = option_map.get(option.casefold(), option)
     generic = {
