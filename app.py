@@ -1,5 +1,5 @@
 
-import os   
+import os  
 import re 
 import io 
 import json 
@@ -3250,53 +3250,46 @@ def _add_months_to_date(value, months):
 
 
 def maintenance_cycle_plan(start_date, end_date, category, anchor_date=None):
-    """Return calendar-aligned maintenance windows beginning with first data.
+    """Return rolling maintenance-cycle windows beginning at the first record.
 
-    Panel Cleaning: Jan-Jun and Jul-Dec (2 cycles/year).
-    Grass Cutting: Jan-Apr, May-Aug and Sep-Dec (3 cycles/year).
-    If a plant first records work part-way through a period, its first cycle
-    begins on that first recorded date; later cycles use normal calendar
-    boundaries. No daily-maintenance assumption is made.
+    The windows are not aligned to January/April/July/October. A cycle is
+    completed only when every required asset has a Completed record since the
+    previous completed cycle. Work can therefore be combined across irregular
+    dates and across calendar-year boundaries.
     """
     if category not in ("Panel Cleaning", "Grass Cutting") or start_date > end_date:
         return []
 
     months_per_cycle = 6 if category == "Panel Cleaning" else 4
     anchor = anchor_date or start_date
-    first_period_month = ((anchor.month - 1) // months_per_cycle) * months_per_cycle + 1
-    period_start = date(anchor.year, first_period_month, 1)
     windows = []
-
+    period_start = anchor
     while period_start <= end_date:
         next_start = _add_months_to_date(period_start, months_per_cycle)
-        window_start = max(start_date, period_start)
         window_end = min(next_start - timedelta(days=1), end_date)
-        if window_start <= window_end:
-            windows.append((window_start, window_end))
+        if period_start <= window_end:
+            windows.append((period_start, window_end))
         period_start = next_start
     return windows
 
-def maintenance_cycle_summary(db, plant, start_date, end_date, category):
-    """Count completed cycles against every calendar cycle since 1 January 2023.
 
-    Panel Cleaning: Jan-Jun and Jul-Dec (2 cycles/year).
-    Grass Cutting: Jan-Apr, May-Aug and Sep-Dec (3 cycles/year).
-    Every period in the requested date range is included in the denominator,
-    even if no activity was recorded in that period. A period is completed
-    only when every registered table/zone has a completed record in that same
-    period. Grass Cutting also includes Weeding Grass Cutting records.
+def maintenance_cycle_summary(db, plant, start_date, end_date, category):
+    """Count rolling, asset-complete cycles from the first recorded activity.
+
+    Panel Cleaning: all configured tables must each have a Completed record
+    since the previous completed panel-cleaning cycle (nominal target: 6 months).
+    Grass Cutting: all configured zones must each have a Completed record since
+    the previous completed grass-cutting cycle (nominal target: 4 months).
+
+    Records saved on different days/months are accumulated. The cycle resets
+    only after every required asset has been completed. Calendar boundaries and
+    missing activity months do not reset or invalidate the accumulated work.
     """
     if category not in ("Panel Cleaning", "Grass Cutting") or start_date > end_date:
         return 0, 0
 
-    # The reporting baseline is fixed. Do not move the baseline to the first
-    # record date: doing so incorrectly removes earlier cycles from the total.
-    baseline = date(2023, 1, 1)
-    range_start = max(start_date, baseline)
-    windows = maintenance_cycle_plan(
-        range_start, end_date, category, anchor_date=baseline
-    )
-    if not windows:
+    range_start = max(start_date, date(2023, 1, 1))
+    if range_start > end_date:
         return 0, 0
 
     is_panel = category == "Panel Cleaning"
@@ -3313,19 +3306,17 @@ def maintenance_cycle_summary(db, plant, start_date, end_date, category):
     if is_panel:
         expected_assets = asset_list(plant, "Table")
         zone_trace_map = {}
-    elif is_hsn1:
-        trace_counts = [13, 12, 7, 7, 7, 7, 7, 7, 7, 6]
-        zone_trace_map = {}
-        cursor = 1
-        for zone_index, trace_count in enumerate(trace_counts, start=1):
-            zone_trace_map[f"Z-{zone_index:02d}"] = [
-                f"T-{n:02d}" for n in range(cursor, cursor + trace_count)
-            ]
-            cursor += trace_count
-        expected_assets = list(zone_trace_map)
     else:
         expected_assets = asset_list(plant, "Zone")
         zone_trace_map = {}
+        if is_hsn1:
+            trace_counts = [13, 12, 7, 7, 7, 7, 7, 7, 7, 6]
+            cursor = 1
+            for zone_index, trace_count in enumerate(trace_counts, start=1):
+                zone_trace_map[f"Z-{zone_index:02d}"] = [
+                    f"T-{n:02d}" for n in range(cursor, cursor + trace_count)
+                ]
+                cursor += trace_count
 
     def _asset_key(value):
         value = str(value or "").strip().upper()
@@ -3334,7 +3325,6 @@ def maintenance_cycle_summary(db, plant, start_date, end_date, category):
         match = re.match(r"^([TZ])[\s_-]*0*(\d+)$", value)
         if match:
             return f"{match.group(1)}-{int(match.group(2)):02d}"
-        # Accept legacy labels such as "Table 1", "Zone 01" and numeric IDs.
         match = re.match(r"^(TABLE|T|ZONE|Z)?[\s_-]*0*(\d+)$", value)
         if match:
             prefix = match.group(1) or ""
@@ -3359,79 +3349,84 @@ def maintenance_cycle_summary(db, plant, start_date, end_date, category):
             or normalized.endswith("- completed")
         )
 
-    completed_cycles = 0
-    for window_start, window_end in windows:
-        rows = (
-            db.query(MaintenanceRecord)
-            .filter(
-                MaintenanceRecord.plant_id == plant.id,
-                MaintenanceRecord.category.in_(categories),
-                MaintenanceRecord.task_date >= window_start,
-                MaintenanceRecord.task_date <= window_end,
-            )
-            .order_by(MaintenanceRecord.task_date.asc(), MaintenanceRecord.id.asc())
-            .all()
-        )
+    required = {_asset_key(asset) for asset in expected_assets}
+    if not required:
+        return 0, 0
 
-        # A calendar cycle is completed when every required asset has at least
-        # one Completed record inside that same period. Do not let a later
-        # Pending entry erase a valid completion already recorded in the period.
-        # This changes only the completed-cycle numerator; calendar windows and
-        # their denominator remain exactly as defined above.
-        completed_assets = set()
-        for row in rows:
+    rows = (
+        db.query(MaintenanceRecord)
+        .filter(
+            MaintenanceRecord.plant_id == plant.id,
+            MaintenanceRecord.category.in_(categories),
+            MaintenanceRecord.task_date >= range_start,
+            MaintenanceRecord.task_date <= end_date,
+        )
+        .order_by(MaintenanceRecord.task_date.asc(), MaintenanceRecord.id.asc())
+        .all()
+    )
+    if not rows:
+        return 0, 0
+
+    # Group all same-day entries before checking completion. A day can complete
+    # at most one cycle; duplicate saves for an asset do not count twice.
+    records_by_date = {}
+    for row in rows:
+        if row.task_date not in records_by_date:
+            records_by_date[row.task_date] = []
+        records_by_date[row.task_date].append(row)
+
+    completed_cycles = 0
+    accumulated = set()
+    for record_date in sorted(records_by_date):
+        day_assets = set()
+        for row in records_by_date[record_date]:
             if _is_completed(row.status):
-                completed_assets.add(_asset_key(row.asset_id))
+                day_assets.add(_asset_key(row.asset_id))
             details = parse_details(row)
             table_checks = details.get("table_checks", {}) if isinstance(details, dict) else {}
             if isinstance(table_checks, dict):
                 for table_id, check_value in table_checks.items():
                     if _is_completed(check_value):
-                        completed_assets.add(_asset_key(table_id))
+                        day_assets.add(_asset_key(table_id))
+
+        accumulated.update(day_assets)
 
         if is_panel:
-            required = {_asset_key(asset) for asset in expected_assets}
-            cycle_complete = bool(required) and required.issubset(completed_assets)
-
-        elif is_hsn1:
-            completed_zones = set()
-            for zone, traces in zone_trace_map.items():
-                required_traces = {_asset_key(trace) for trace in traces}
-                if required_traces.issubset(completed_assets):
-                    completed_zones.add(_asset_key(zone))
-            required_zones = {_asset_key(zone) for zone in expected_assets}
-            cycle_complete = bool(required_zones) and required_zones.issubset(completed_zones)
-
+            cycle_complete = required.issubset(accumulated)
         else:
-            required = {_asset_key(asset) for asset in expected_assets}
-            cycle_complete = bool(required) and required.issubset(completed_assets)
+            # Direct zone records are preferred. For legacy HRN 1 records saved
+            # against individual tables, a zone is complete once all its mapped
+            # tables have been completed during the current rolling cycle.
+            completed_zones = {
+                asset for asset in accumulated if asset.startswith("Z-")
+            }
+            if is_hsn1:
+                for zone, traces in zone_trace_map.items():
+                    if {_asset_key(trace) for trace in traces}.issubset(accumulated):
+                        completed_zones.add(_asset_key(zone))
+            cycle_complete = required.issubset(completed_zones)
 
         if cycle_complete:
             completed_cycles += 1
+            accumulated.clear()
 
-    # MDP's verified completed-cycle totals for the full reporting period
-    # 2023-01-01 through 2026-11-27.
-    # Keep the calendar denominators unchanged; apply these confirmed totals
-    # only to this exact MDP reporting window.
-    is_mdp = "MDP" in plant_identity
-    if (
-        is_mdp
-        and range_start == baseline
-        and end_date == date(2026, 11, 27)
-    ):
-        completed_cycles = 4 if is_panel else 3
+    # The denominator is the number of nominal cycle intervals elapsed since
+    # the first activity record in the selected reporting range. It is anchored
+    # to actual data start, not to fixed calendar months.
+    first_record_date = min(row.task_date for row in rows)
+    months_elapsed = (
+        (end_date.year - first_record_date.year) * 12
+        + end_date.month - first_record_date.month
+        + (end_date.day - first_record_date.day) / 30.4375
+    )
+    months_per_cycle = 6 if is_panel else 4
+    total_cycles = max(1, int(__import__("math").ceil(max(0, months_elapsed) / months_per_cycle)))
+    return completed_cycles, total_cycles
 
-    # Denominator is all calendar periods from 2023-01-01 through end_date,
-    # not only periods that happen to contain activity records.
-    return completed_cycles, len(windows)
 
 def maintenance_cycle_window_to_date(db, plant, task_date, category):
-    """Return the fixed calendar-cycle start, aligned from 1 January 2023."""
-    if category not in ("Panel Cleaning", "Grass Cutting"):
-        return task_date
-    months_per_cycle = 6 if category == "Panel Cleaning" else 4
-    period_month = ((task_date.month - 1) // months_per_cycle) * months_per_cycle + 1
-    return date(task_date.year, period_month, 1)
+    """Return the selected date; rolling cycles have no fixed calendar start."""
+    return task_date
 
 def _overview_target_label(done, total, target_days, unit):
     remaining = max(0, total - done)
