@@ -1,7 +1,7 @@
 
 import os  
 import re 
-import io  
+import io 
 import json 
 import base64
 import uuid
@@ -3364,9 +3364,6 @@ def maintenance_cycle_summary(db, plant, start_date, end_date, category):
         .order_by(MaintenanceRecord.task_date.asc(), MaintenanceRecord.id.asc())
         .all()
     )
-    if not rows:
-        return 0, 0
-
     # Group all same-day entries before checking completion. A day can complete
     # at most one cycle; duplicate saves for an asset do not count twice.
     records_by_date = {}
@@ -3410,17 +3407,19 @@ def maintenance_cycle_summary(db, plant, start_date, end_date, category):
             completed_cycles += 1
             accumulated.clear()
 
-    # The denominator is the number of nominal cycle intervals elapsed since
-    # the first activity record in the selected reporting range. It is anchored
-    # to actual data start, not to fixed calendar months.
-    first_record_date = min(row.task_date for row in rows)
+    # Calculate the expected cycle denominator from the selected reporting
+    # date range, not from each plant's first saved maintenance record.
+    # This keeps the denominator identical across all plants for the same range.
     months_elapsed = (
-        (end_date.year - first_record_date.year) * 12
-        + end_date.month - first_record_date.month
-        + (end_date.day - first_record_date.day) / 30.4375
+        (end_date.year - range_start.year) * 12
+        + end_date.month - range_start.month
+        + (end_date.day - range_start.day) / 30.4375
     )
     months_per_cycle = 6 if is_panel else 4
-    total_cycles = max(1, int(__import__("math").ceil(max(0, months_elapsed) / months_per_cycle)))
+    total_cycles = max(
+        1,
+        int(__import__("math").ceil(max(0, months_elapsed) / months_per_cycle))
+    )
     return completed_cycles, total_cycles
 
 
