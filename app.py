@@ -7750,8 +7750,30 @@ def answer_from_mdp_sop(question, pages, language="English", history=None, threa
     ] or matches
 
     sop_number, sop_title = _solar_sop_reference_metadata(page_context)
+
+    # When the user has selected a procedure, use the exact official metadata
+    # from the MDP SOP index rather than a nearby subsection heading.
+    first_page = min(
+        (int(item.get("page") or 0) for item in (pages or []) if item.get("page")),
+        default=0,
+    )
+    selected_index_entry = next(
+        (
+            item for item in _solar_sop_procedure_catalog()
+            if item["start"] <= first_page <= item["end"]
+        ),
+        None,
+    )
+    if selected_index_entry:
+        sop_number = selected_index_entry["number"]
+        sop_title = selected_index_entry["title"]
+
     responsible = _solar_sop_responsible_person(page_context)
+    if responsible == "Not explicitly specified in the relevant SOP section":
+        responsible = _solar_sop_responsible_person(pages)
     checklist_reference = _solar_sop_checklist_reference(page_context)
+    if not checklist_reference:
+        checklist_reference = _solar_sop_checklist_reference(pages)
 
     # Preserve source page boundaries and include all retrieved paragraphs.
     context_parts = []
@@ -7795,28 +7817,37 @@ provided MDP SOP source context.
 
 REQUIRED ANSWER LAYOUT
 1. Begin with **SOP Reference**.
-2. Show the official SOP number.
-3. Show **SOP Title** using the exact title/heading written in the supplied SOP
-   under its SOP Title field. Do not replace it with a broader category name,
-   paraphrase it, or add a second descriptive name. If the source has no
-   separate SOP Title field, use the official procedure title from the source.
-4. Include the checklist reference and responsible person/role only when the
-   source explicitly provides them.
-5. Then show **Relevant source details** as clear bullet points containing the
-   actual source-specific information relevant to the selected procedure:
-   purpose, scope, prerequisites, PPE, safety precautions, responsibilities,
-   and instructions as applicable. Do not substitute generic advice or repeat
-   unrelated extracted text.
-6. Do not mention PDF page numbers, page ranges, page citations, or page labels
+2. Show the official SOP number as **SOP No.**.
+3. Show **SOP Title** using only the exact official title from the SOP index/header.
+   For VLL/MDP/SOP-001, the title must be **Function Responsibilities**.
+   Do not append another descriptive title, category, subsection name, or
+   alternative wording to the SOP Title.
+4. Include **Checklist reference** only when an official checklist reference
+   is explicitly present in the selected SOP section.
+5. Include **Responsible person/role** using the SOP Owner or explicitly stated
+   responsible person/role from the selected source. For SOP-001, use the
+   source's SOP Owner value, "Vidul Madampe SPP (MDP)", when it is present.
+   Do not substitute the approval role for the SOP Owner.
+6. After the reference block, write **Relevant source details**.
+   Organize the answer under the source-supported headings below, retaining
+   the source's own subcategories and their details:
+   - **1. Purpose**
+   - **2. Scope**
+   - **3. Prerequisites** (include its subcategories where provided)
+   Include only headings that actually exist or are supported in the selected
+   SOP section. Do not invent missing headings or content.
+7. Do not mention PDF page numbers, page ranges, page citations, or page labels
    anywhere in the answer.
+8. Do not add an extra title heading before or after the SOP Reference block.
 
 ANSWER QUALITY REQUIREMENTS
 1. Answer the user's actual question directly and completely. Do not give a
    fragment, vague summary, or a list of unrelated extracted sentences.
-2. Use a clear logical sequence. Start with a direct answer, then explain the
-   relevant context, prerequisites/PPE, responsibilities, ordered procedure,
-   safety/abnormal conditions, and records/checklist as relevant and only where
-   supported by the source.
+2. Under Relevant source details, preserve the SOP's own section hierarchy.
+   For the Function Responsibilities section, present Purpose, Scope and
+   Prerequisites as separate numbered subheadings, and retain any subcategories
+   under those headings. Do not flatten them into one undifferentiated bullet list.
+   Explain each item using only the selected SOP section.
 3. Use numbered steps for a procedure. Explain what happens, in what order,
    and any stated role/responsibility. Do not invent missing steps.
 4. Include relevant details from all supplied retrieved pages, not just the
@@ -7859,7 +7890,8 @@ CONVERSATION CONTEXT (for resolving follow-up references only):
 
 SOURCE METADATA:
 - SOP identifier detected: {sop_number}
-- Exact SOP title detected from the source: {sop_title}
+- Exact official SOP title to display: {sop_title}
+- Use this title verbatim as the SOP Title; do not create or append another title.
 - Related inspection checklist reference, if present: {checklist_reference or "Not stated"}
 - Responsible person/role detected from source text: {responsible}
 
@@ -8300,9 +8332,8 @@ def _solar_sop_match_procedures(keyword, pages):
                 page for page in (pages or [])
                 if item["start"] <= int(page.get("page") or 0) <= item["end"]
             ]
-            _, exact_title = _solar_sop_reference_metadata(section)
-            if exact_title and exact_title != "Not explicitly stated in the relevant SOP section":
-                item["title"] = exact_title
+            # Keep the official title from the SOP index. Do not replace it
+            # with a subsection heading or an extracted descriptive sentence.
             titled.append(item)
         return titled
 
@@ -8672,10 +8703,10 @@ def render_solar_sop_agent(selected_plant=None):
                             history=st.session_state.solar_sop_chat_history,
                             thread_id=st.session_state.solar_sop_thread_id,
                         )
-                        # Use the official SOP title only; omit alternate names and page references.
-                        header = f"**{procedure['title']}**\n\n"
+                        # The answer itself starts with SOP Reference and contains
+                        # the official SOP Title once; do not prepend a duplicate title.
                         st.session_state.solar_sop_chat_history.append(
-                            {"role": "assistant", "content": header + response}
+                            {"role": "assistant", "content": response}
                         )
                         st.session_state.solar_sop_topic_context = (
                             f"{procedure['number']} — {procedure['title']}"
