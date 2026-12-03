@@ -1,5 +1,5 @@
 
-import os   
+import os  
 import re 
 import io 
 import json 
@@ -7280,7 +7280,7 @@ def retrieve_mdp_sop_context(question, pages, limit=4):
         anchors = []
         for page_no, body in page_texts.items():
             compact = re.sub(r"[^a-z0-9]+", " ", body.lower())
-            if int(page_no or 0) >= 5 and any(
+            if int(page_no or 0) >= 3 and any(
                 re.sub(r"[^a-z0-9]+", " ", h.lower()) in compact
                 for h in heading_targets
             ):
@@ -7356,7 +7356,7 @@ def retrieve_mdp_sop_context(question, pages, limit=4):
     total_docs = max(len(documents), 1)
     scored = []
     for item, counts, word_set in documents:
-        if int(item.get("page", 0) or 0) <= 4:
+        if int(item.get("page", 0) or 0) <= 2:
             continue
         score = 0.0
         matched = set()
@@ -8252,6 +8252,126 @@ def _solar_sop_requested_site(question, selected_plant):
     return (getattr(selected_plant, "code", "") or "").upper()
 
 
+
+def _solar_sop_procedure_catalog():
+    """Exact SOP index for the uploaded MDP_SOP_2026.pdf (PDF page ranges)."""
+    return [
+        {"number": "VLL/MDP/SOP-001", "title": "Function Responsibilities", "start": 3, "end": 5},
+        {"number": "VLL/MDP/SOP-002", "title": "Location Responsibilities", "start": 6, "end": 8},
+        {"number": "VLL/MDP/SOP-003", "title": "Lock out Tagout System", "start": 9, "end": 10},
+        {"number": "VLL/MDP/SOP-004", "title": "Standard Start-up Operation After the Short-Term Suspension of Operation (Within 24 Hours)", "start": 11, "end": 14},
+        {"number": "VLL/MDP/SOP-005", "title": "Daily Inspection (VLL/MDP/CHK-001)", "start": 15, "end": 19},
+        {"number": "VLL/MDP/SOP-006", "title": "Panel Inspection (VLL/MDP/CHK-002)", "start": 20, "end": 23},
+        {"number": "VLL/MDP/SOP-007", "title": "Inverters Inspection (VLL/MDP/CHK-003)", "start": 24, "end": 27},
+        {"number": "VLL/MDP/SOP-008", "title": "DC Cables Inspection (VLL/MDP/CHK-004)", "start": 28, "end": 31},
+        {"number": "VLL/MDP/SOP-009", "title": "MDB Inspection (VLL/MDP/CHK-005)", "start": 32, "end": 36},
+        {"number": "VLL/MDP/SOP-010", "title": "Switchyard Inspection (VLL/MDP/CHK-006)", "start": 37, "end": 41},
+        {"number": "VLL/MDP/SOP-011", "title": "Diesel Generator Inspection (VLL/MDP/CHK-007)", "start": 42, "end": 43},
+        {"number": "VLL/MDP/SOP-012", "title": "A/C Maintenance (VLL/MDP/CHK-008)", "start": 44, "end": 49},
+        {"number": "VLL/MDP/SOP-013", "title": "Authority Level for Plant Shut Down Purpose", "start": 50, "end": 50},
+        {"number": "VLL/MDP/SOP-014", "title": "Inventory Process", "start": 51, "end": 54},
+    ]
+
+
+def _solar_sop_match_procedures(keyword, pages):
+    """Rank complete MDP SOP procedures against the user's initial keyword."""
+    query = (keyword or "").strip().lower()
+    if not query:
+        return []
+
+    query = _solar_sop_retrieval_query(query).lower()
+    tokens = {
+        token for token in re.findall(r"[a-z0-9]+", query)
+        if len(token) > 1 and token not in {
+            "the", "and", "for", "what", "how", "about", "procedure",
+            "procedures", "sop", "mdp", "solar", "plant", "inspection",
+        }
+    }
+    if re.search(r"a\s*/\s*c|air[- ]conditioning|\bac\b", query):
+        return [item for item in _solar_sop_procedure_catalog() if item["number"].endswith("SOP-012")]
+    if "lockout" in query or "tagout" in query or "loto" in query:
+        return [item for item in _solar_sop_procedure_catalog() if item["number"].endswith("SOP-003")]
+    if "shutdown" in query or "shut down" in query:
+        return [item for item in _solar_sop_procedure_catalog() if item["number"].endswith("SOP-013")]
+    if "inspection" in query or "inspections" in query:
+        return [
+            item for item in _solar_sop_procedure_catalog()
+            if 5 <= int(item["number"].split("-")[-1]) <= 12
+        ]
+    aliases = {
+        "inverter": "inverters", "panels": "panel", "cables": "cable",
+        "switchyard": "switchyard", "switch": "switchyard",
+        "transformer": "switchyard", "mdb": "mdb", "board": "mdb",
+        "generator": "generator", "diesel": "generator",
+        "air": "ac", "conditioning": "ac", "restart": "startup",
+        "start": "startup", "shutdown": "shutdown", "shut": "shutdown",
+        "stores": "inventory", "stock": "inventory", "items": "inventory",
+        "roles": "responsibilities", "duties": "responsibilities",
+        "location": "location", "locations": "location",
+    }
+    tokens = {aliases.get(token, token) for token in tokens}
+
+    page_bodies = {}
+    for item in pages or []:
+        page_no = item.get("page")
+        if page_no is not None:
+            page_bodies.setdefault(int(page_no), [])
+            body = (item.get("text") or "").strip()
+            if body:
+                page_bodies[int(page_no)].append(body)
+
+    results = []
+    for procedure in _solar_sop_procedure_catalog():
+        body = " ".join(
+            " ".join(page_bodies.get(page_no, []))
+            for page_no in range(procedure["start"], procedure["end"] + 1)
+        ).lower()
+        title_tokens = set(re.findall(r"[a-z0-9]+", procedure["title"].lower()))
+        searchable = set(re.findall(r"[a-z0-9]+", body))
+        score = sum(2.0 for token in tokens if token in title_tokens)
+        score += sum(1.0 for token in tokens if token in searchable)
+        if procedure["number"].lower().replace("/", " ") in query.replace("/", " "):
+            score += 100
+        if procedure["number"].split("-")[-1] in query:
+            score += 100
+        if procedure["title"].lower() in query:
+            score += 50
+        if score > 0:
+            results.append((score, procedure))
+
+    results.sort(key=lambda pair: (pair[0], pair[1]["number"]), reverse=True)
+    if not results:
+        return []
+
+    # If the keyword directly identifies a procedure title, avoid showing
+    # unrelated sections that merely mention the same equipment in passing.
+    title_matches = [
+        procedure for score, procedure in results
+        if any(
+            token in set(re.findall(r"[a-z0-9]+", procedure["title"].lower()))
+            or token.rstrip("s") in {word.rstrip("s") for word in re.findall(r"[a-z0-9]+", procedure["title"].lower())}
+            for token in tokens
+        )
+    ]
+    if title_matches:
+        return title_matches[:8]
+
+    # For technical terms found only in body text, show the strongest sections.
+    best = results[0][0]
+    return [
+        procedure for score, procedure in results
+        if score >= max(1.0, best * 0.65)
+    ][:5]
+
+
+def _solar_sop_pages_for_procedure(procedure, pages):
+    """Return only PDF text belonging to the selected SOP page range."""
+    return [
+        item for item in (pages or [])
+        if procedure["start"] <= int(item.get("page") or 0) <= procedure["end"]
+    ]
+
+
 def render_solar_sop_agent(selected_plant=None):
     """Guided English/Sinhala SOP chat with topic shortcuts and follow-up choices."""
     defaults = {
@@ -8264,6 +8384,8 @@ def render_solar_sop_agent(selected_plant=None):
         "solar_sop_options": [],
         "solar_sop_last_question": "",
         "solar_sop_topic_context": "",
+        "solar_sop_selected_procedure": None,
+        "solar_sop_procedure_options": [],
         "solar_sop_thread_id": str(uuid.uuid4()),
     }
     for key, value in defaults.items():
@@ -8343,7 +8465,7 @@ def render_solar_sop_agent(selected_plant=None):
             welcome = ("**Hello! I'm your Solar SOP Assistant.**\n\n"
                        "You do not need to know the website or technical terms. Ask in your own words. "
                        "I will explain the relevant SOP information in clear points.\n\n"
-                       "**Choose a topic below or type any question.**")
+                       "**Enter a keyword first. I will find matching SOP procedures for you to select.**")
             topics_title = "Start with a topic"
             starter_topics = [
                 "Daily inspection (CHK-001)",
@@ -8370,7 +8492,7 @@ def render_solar_sop_agent(selected_plant=None):
             welcome = ("**ආයුබෝවන්! මම ඔබගේ Solar SOP සහායකයා වෙමි.**\n\n"
                        "වෙබ් අඩවිය හෝ තාක්ෂණික වචන පිළිබඳ පෙර දැනුමක් අවශ්‍ය නැහැ. "
                        "ඔබට අවශ්‍ය දේ ඔබගේම වචනවලින් සිංහලෙන් අසන්න. මම SOP තොරතුරු පැහැදිලි කරුණු ලෙස ලබා දෙන්නම්.\n\n"
-                       "**පහත මාතෘකාවක් තෝරන්න හෝ ඔබගේ ප්‍රශ්නය ටයිප් කරන්න.**")
+                       "**පළමුව මූලික වචනයක් ඇතුළත් කරන්න. ගැළපෙන SOP ක්‍රියාපටිපාටි තෝරාගැනීමට පෙන්වන්නම්.**")
             topics_title = "මාතෘකාවක් තෝරා ආරම්භ කරන්න"
             starter_topics = [
                 "දෛනික පරීක්ෂාව (CHK-001)",
@@ -8416,10 +8538,13 @@ def render_solar_sop_agent(selected_plant=None):
 
             if submitted and question.strip():
                 clean_question = question.strip()
-                answer_language = language  # Always follow the user's selected language.
+                answer_language = language
                 st.session_state.solar_sop_last_language = answer_language
-                st.session_state.solar_sop_chat_history.append({"role": "user", "content": clean_question})
+                st.session_state.solar_sop_chat_history.append(
+                    {"role": "user", "content": clean_question}
+                )
                 requested_site = _solar_sop_requested_site(clean_question, selected_plant)
+
                 if requested_site != "MDP":
                     site_labels = {"HS1": "HRN 1", "HS2": "HRN 2", "MTR": "MTR", "ORK": "ORK", "DPV": "DPV"}
                     other_site = site_labels.get(requested_site, requested_site or "selected site")
@@ -8429,77 +8554,123 @@ def render_solar_sop_agent(selected_plant=None):
                         f"{other_site} සූර්ය බලාගාරයේ SOP ලේඛනය තවමත් එක් කර නොමැත. දැනට ලබාගත හැක්කේ MDP Solar SOP ලේඛනය පමණි."
                     )
                     st.session_state.solar_sop_chat_history.append({"role": "assistant", "content": response})
-                    st.session_state.solar_sop_options = []
+                    st.session_state.solar_sop_procedure_options = []
+                    st.session_state.solar_sop_selected_procedure = None
                 else:
-                    # Short phrases are treated as search keywords: show matching areas to explore
-                    # before generating a full answer. Complete questions are answered immediately.
-                    is_keyword = (
-                        len(clean_question.split()) <= 4
-                        and not re.search(r"[?？]", clean_question)
-                        and not re.search(r"(?i)\b(what|how|why|when|where|who|explain|describe|list|tell me|procedure|steps)\b", clean_question)
-                        and not re.search(r"(මොකක්|කෙසේ|කවදා|ඇයි|කවුද|විස්තර|පියවර)", clean_question)
-                    )
-                    st.session_state.solar_sop_topic_context = clean_question
-                    st.session_state.solar_sop_last_question = clean_question
-                    if is_keyword:
-                        search_query = _solar_sop_retrieval_query(clean_question)
-                        matches = retrieve_mdp_sop_context(search_query, pages, limit=8)
-                        options = _solar_sop_clarification_options(search_query, matches)
-                        if not options and matches:
-                            options = ["Procedure and work steps", "Responsibilities", "Safety precautions", "Inspection and records"]
-                        st.session_state.solar_sop_options = _solar_sop_localize_options(options, answer_language)
-                        if answer_language == "English":
-                            prompt_text = f"I found relevant MDP SOP information for **{clean_question}**. What would you like to explore next?"
+                    selected_procedure = st.session_state.get("solar_sop_selected_procedure")
+
+                    if selected_procedure is None:
+                        # Stage 1: treat the first entry as a keyword and find matching SOPs.
+                        options = _solar_sop_match_procedures(clean_question, pages)
+                        st.session_state.solar_sop_procedure_options = options
+                        st.session_state.solar_sop_topic_context = clean_question
+                        st.session_state.solar_sop_last_question = clean_question
+
+                        if options:
+                            if answer_language == "English":
+                                response = (
+                                    f"I analysed **{clean_question}** and found "
+                                    f"**{len(options)} matching MDP SOP procedure(s)**. "
+                                    "Select the exact procedure below to view its instructions."
+                                )
+                            else:
+                                response = (
+                                    f"**{clean_question}** යන මූලික වචනය විශ්ලේෂණය කර "
+                                    f"MDP SOP ක්‍රියාපටිපාටි {len(options)}ක් සොයා ගන්නා ලදී. "
+                                    "අදාළ උපදෙස් බැලීම සඳහා පහතින් නිවැරදි ක්‍රියාපටිපාටිය තෝරන්න."
+                                )
                         else:
-                            prompt_text = f"**{clean_question}** යන මාතෘකාවට අදාළ MDP SOP තොරතුරු සොයාගත්තා. ඔබට ඊළඟට විමසා දැනගැනීමට අවශ්‍ය කුමක්ද?"
-                        if not matches:
-                            prompt_text = (
-                                f"I could not find a clear MDP SOP match for **{clean_question}**. Please try a more specific keyword."
+                            response = (
+                                f"No matching procedure was found for **{clean_question}** in the MDP SOP. "
+                                "Try a more specific keyword such as inverter, MDB, transformer, startup, "
+                                "lockout, daily inspection, inventory, or A/C."
                                 if answer_language == "English" else
-                                f"**{clean_question}** සඳහා පැහැදිලි MDP SOP ගැළපීමක් සොයාගත නොහැකි විය. කරුණාකර වඩාත් නිශ්චිත මූලික වචනයක් ඇතුළත් කරන්න."
+                                f"**{clean_question}** සඳහා MDP SOP ලේඛනයේ ගැළපෙන ක්‍රියාපටිපාටියක් හමු නොවීය. "
+                                "Inverter, MDB, transformer, startup, lockout, daily inspection, inventory "
+                                "හෝ A/C වැනි වඩාත් නිශ්චිත මූලික වචනයක් භාවිත කරන්න."
                             )
-                        st.session_state.solar_sop_chat_history.append({"role": "assistant", "content": prompt_text})
+                        st.session_state.solar_sop_chat_history.append(
+                            {"role": "assistant", "content": response}
+                        )
                     else:
-                        previous_question = st.session_state.get("solar_sop_last_question", "")
-                        followup_markers = ("what about", "and ", "more details", "explain that", "this", "it", "ඒ ගැන", "එතකොට", "තව විස්තර", "එය")
-                        contextual_question = clean_question
-                        if previous_question and any(marker in clean_question.lower() for marker in followup_markers):
-                            topic_context = st.session_state.get("solar_sop_topic_context") or previous_question
-                            contextual_question = f"{topic_context} {clean_question}".strip()
-                        response, matches = answer_from_mdp_sop(
-                            contextual_question, pages, answer_language,
+                        # Stage 3: follow-up questions are answered only from the selected SOP.
+                        selected_pages = _solar_sop_pages_for_procedure(selected_procedure, pages)
+                        contextual_question = (
+                            f"Using only {selected_procedure['number']} — "
+                            f"{selected_procedure['title']}: {clean_question}"
+                        )
+                        response, _ = answer_from_mdp_sop(
+                            contextual_question,
+                            selected_pages,
+                            answer_language,
                             history=st.session_state.solar_sop_chat_history,
                             thread_id=st.session_state.solar_sop_thread_id,
                         )
-                        st.session_state.solar_sop_chat_history.append({"role": "assistant", "content": response})
-                        st.session_state.solar_sop_last_question = contextual_question
-                        st.session_state.solar_sop_options = _solar_sop_localize_options(
-                            _solar_sop_clarification_options(_solar_sop_retrieval_query(contextual_question), matches),
-                            answer_language,
+                        st.session_state.solar_sop_chat_history.append(
+                            {"role": "assistant", "content": response}
                         )
+                        st.session_state.solar_sop_last_question = contextual_question
+
                 st.rerun()
 
-            # The transcript is below the search field, so users never need to scroll down to ask.
-            if st.session_state.solar_sop_options:
-                st.markdown(f"**{more_label}**")
-                option_cols = st.columns(2)
-                for index, option in enumerate(st.session_state.solar_sop_options):
-                    with option_cols[index % 2]:
-                        if st.button(option, key=f"solar_sop_followup_{index}_{len(st.session_state.solar_sop_chat_history)}", use_container_width=True):
-                            topic_context = st.session_state.get("solar_sop_topic_context") or st.session_state.get("solar_sop_last_question", "")
-                            followup_question = _solar_sop_followup_query(topic_context, option)
-                            st.session_state.solar_sop_chat_history.append({"role": "user", "content": option})
-                            response, matches = answer_from_mdp_sop(
-                                followup_question, pages, language,
-                                history=st.session_state.solar_sop_chat_history,
-                                thread_id=st.session_state.solar_sop_thread_id,
-                            )
-                            st.session_state.solar_sop_chat_history.append({"role": "assistant", "content": response})
-                            st.session_state.solar_sop_last_question = followup_question
-                            st.session_state.solar_sop_options = _solar_sop_localize_options(
-                                _solar_sop_clarification_options(_solar_sop_retrieval_query(followup_question), matches), language
-                            )
-                            st.rerun()
+            # Stage 2: show matching procedure choices with their official identifiers.
+            if st.session_state.solar_sop_procedure_options and not st.session_state.get("solar_sop_selected_procedure"):
+                st.markdown(
+                    "**Select the exact procedure**" if language == "English"
+                    else "**නිවැරදි ක්‍රියාපටිපාටිය තෝරන්න**"
+                )
+                for index, procedure in enumerate(st.session_state.solar_sop_procedure_options):
+                    label = f"{procedure['number']} — {procedure['title']} (PDF pages {procedure['start']}–{procedure['end']})"
+                    if st.button(
+                        label,
+                        key=f"solar_sop_procedure_select_{index}_{len(st.session_state.solar_sop_chat_history)}",
+                        use_container_width=True,
+                    ):
+                        st.session_state.solar_sop_selected_procedure = procedure
+                        st.session_state.solar_sop_procedure_options = []
+                        selected_pages = _solar_sop_pages_for_procedure(procedure, pages)
+                        initial_question = (
+                            f"Explain the relevant procedure, purpose, scope, prerequisites, responsibilities, "
+                            f"safety requirements, steps and records in {procedure['number']} — {procedure['title']}. "
+                            "Use only the selected SOP section."
+                        )
+                        response, _ = answer_from_mdp_sop(
+                            initial_question,
+                            selected_pages,
+                            language,
+                            history=st.session_state.solar_sop_chat_history,
+                            thread_id=st.session_state.solar_sop_thread_id,
+                        )
+                        header = (
+                            f"**Selected procedure: {procedure['number']} — {procedure['title']}**\n\n"
+                            f"**Source:** MDP SOP 2026, PDF pages {procedure['start']}–{procedure['end']}\n\n"
+                        )
+                        st.session_state.solar_sop_chat_history.append(
+                            {"role": "assistant", "content": header + response}
+                        )
+                        st.session_state.solar_sop_topic_context = (
+                            f"{procedure['number']} — {procedure['title']}"
+                        )
+                        st.session_state.solar_sop_last_question = initial_question
+                        st.rerun()
+
+            selected_procedure = st.session_state.get("solar_sop_selected_procedure")
+            if selected_procedure:
+                st.info(
+                    f"Selected: {selected_procedure['number']} — {selected_procedure['title']}"
+                    if language == "English" else
+                    f"තෝරාගත් ක්‍රියාපටිපාටිය: {selected_procedure['number']} — {selected_procedure['title']}"
+                )
+                if st.button(
+                    "Select another procedure" if language == "English" else "වෙනත් ක්‍රියාපටිපාටියක් තෝරන්න",
+                    key="solar_sop_change_procedure",
+                    use_container_width=True,
+                ):
+                    st.session_state.solar_sop_selected_procedure = None
+                    st.session_state.solar_sop_procedure_options = []
+                    st.session_state.solar_sop_topic_context = ""
+                    st.session_state.solar_sop_last_question = ""
+                    st.rerun()
 
             with st.container(height=330, border=False):
                 if not st.session_state.solar_sop_chat_history:
@@ -8516,6 +8687,8 @@ def render_solar_sop_agent(selected_plant=None):
                     st.session_state.solar_sop_options = []
                     st.session_state.solar_sop_last_question = ""
                     st.session_state.solar_sop_topic_context = ""
+                    st.session_state.solar_sop_selected_procedure = None
+                    st.session_state.solar_sop_procedure_options = []
                     st.session_state.solar_sop_last_language = language
                     st.rerun()
             with action_col2:
@@ -8527,6 +8700,8 @@ def render_solar_sop_agent(selected_plant=None):
                     st.session_state.solar_sop_stage = "question"
                     st.session_state.solar_sop_last_question = ""
                     st.session_state.solar_sop_topic_context = ""
+                    st.session_state.solar_sop_selected_procedure = None
+                    st.session_state.solar_sop_procedure_options = []
                     st.session_state.solar_sop_last_language = language
                     st.rerun()
         st.markdown(f'<div class="sop-agent-note">{note_text}</div>', unsafe_allow_html=True)
