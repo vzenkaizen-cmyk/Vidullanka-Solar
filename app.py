@@ -3,7 +3,7 @@ import os
 import re   
 import io 
 import json 
-import base64 
+import base64
 import uuid  
 import hashlib
 import hmac
@@ -52,6 +52,9 @@ st.set_page_config(
 
 APP_TITLE = "Solar Operation and Maintenance Platform"
 DEFAULT_DB = "sqlite:///solar_maintenance.db"
+
+# Verified solar-table register supplied for each active plant.
+PLANT_TABLE_COUNTS = {"HS1": 80, "ORK": 51, "HS2": 70, "MDP": 220, "MTR": 110, "DPV": 366}
 
 # Management target times used on the compact Overview cards.
 # These are deliberately kept in one place so management can change them later.
@@ -630,7 +633,7 @@ def seed_database():
                     name="HRN Solar Power Plant",
                     capacity_mw=2,
                     inverter_count=17,
-                    table_count=150,
+                    table_count=80,
                     zone_count=10,
                 )
             )
@@ -652,17 +655,17 @@ def seed_database():
         for site_code, site_name in configured_sites:
             if not db.query(Plant).filter(Plant.code == site_code).first():
                 db.add(Plant(code=site_code, name=site_name, capacity_mw=0,
-                             inverter_count=10, table_count=80, zone_count=10, active=True))
+                             inverter_count=10, table_count=PLANT_TABLE_COUNTS.get(site_code, 80), zone_count=10, active=True))
         db.flush()
         # Keep the requested site-wide total aligned across every active plant.
         ork_plant = db.query(Plant).filter(Plant.code == "ORK").first()
         if ork_plant:
-            ork_plant.table_count = 79
+            ork_plant.table_count = PLANT_TABLE_COUNTS["ORK"]
         dpv_plant = db.query(Plant).filter(Plant.code == "DPV").first()
         if dpv_plant:
             # DPV's supplied zone reference contains 15 distinct maintenance zones.
             dpv_plant.zone_count = 15
-            dpv_plant.table_count = 79
+            dpv_plant.table_count = PLANT_TABLE_COUNTS["DPV"]
         db.commit()
 
         # HRN has been renamed to HS1 in the application. If an older Neon database
@@ -721,7 +724,7 @@ def seed_database():
             mtr.name = "MTR Solar Power Plant"
             mtr.active = True
             # MTR follows the same requested total as every other active site.
-            mtr.table_count = 79
+            mtr.table_count = PLANT_TABLE_COUNTS["MTR"]
             mtr.zone_count = 10
 
         for legacy_code in ("HOF", "MTR-II"):
@@ -744,6 +747,7 @@ def seed_database():
         if hs2_plant:
             hs2_plant.name = "HRN 2 Solar Power Plant"
             hs2_plant.active = True
+            hs2_plant.table_count = PLANT_TABLE_COUNTS["HS2"]
 
         # Make the configured administrator account an approved active admin.
         admin_email = ADMIN_EMAIL.lower().strip()
@@ -788,9 +792,12 @@ def seed_database():
                 existing.plant_id = _plant_id_for_code(db, plant_code)
                 existing.approved = True
 
-        # Keep site totals aligned, while preserving HRN 1's specific 80-table layout.
+        # Keep every active plant aligned with the verified site table register.
+        # This updates plant metadata only; existing maintenance records are preserved.
         for configured_plant in db.query(Plant).filter(Plant.active == True).all():
-            configured_plant.table_count = 80 if configured_plant.code == "HS1" else 79
+            configured_plant.table_count = PLANT_TABLE_COUNTS.get(
+                configured_plant.code, configured_plant.table_count or 80
+            )
             configured_plant.zone_count = 15 if configured_plant.code == "DPV" else 10
 
         db.commit()
@@ -1438,7 +1445,7 @@ def css():
         [data-testid="stDataFrame"] td,[data-testid="stTable"] td{font-size:12px!important}
         [data-testid="stTextInput"] input,[data-testid="stTextArea"] textarea,[data-testid="stNumberInput"] input,[data-testid="stDateInput"] input {color:#14213d!important;background:#fff!important;-webkit-text-fill-color:#14213d!important;font-size:15px!important;caret-color:#14213d!important}
         [data-testid="stTextInput"] input::placeholder,[data-testid="stTextArea"] textarea::placeholder {color:#718096!important;opacity:1!important}
-        [data-testid="stMainBlockContainer"]{padding-top:1.1rem!important}
+        [data-testid="stMainBlockContainer"]{padding-top:.55rem!important}
         [data-testid="stHeader"]{background:transparent!important}
         .login-form-title,.login-form-sub{font-family:Arial,Helvetica,sans-serif!important;letter-spacing:normal!important}
         /* Improve welcome and sign-in readability without changing the layout. */
@@ -1453,7 +1460,7 @@ def css():
         [data-testid="stColumn"]:has(.login-card-anchor) [data-testid="stTextInput"] input{font-size:17px!important}
         .login-form-title{font-weight:750!important}
         [data-testid="stMain"] h1,[data-testid="stMain"] h2{scroll-margin-top:1rem}
-        [data-testid="stSidebar"]{display:block!important;min-width:250px!important}
+        [data-testid="stSidebar"]{display:block!important;min-width:0!important}
         [data-testid="stSidebar"]>div{background:var(--surface);border-right:1px solid var(--border)}
         .sidebar-brand{font-size:20px;font-weight:850;color:var(--text);padding:8px 0 2px}
         .sidebar-sub{font-size:12px;color:var(--muted);margin-bottom:14px}
@@ -1491,6 +1498,17 @@ def css():
         .plant-detail-card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:14px;min-height:105px;margin-bottom:12px;box-shadow:var(--shadow);box-sizing:border-box;overflow:hidden}.plant-detail-label{color:var(--muted);font-size:12px;margin-bottom:7px}.plant-detail-value{color:var(--text);font-size:19px;font-weight:800;line-height:1.2;overflow-wrap:anywhere;word-break:break-word}.plant-detail-hint{color:var(--muted);font-size:10px;margin-top:6px}.staff-summary-card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px;min-height:122px;box-shadow:var(--shadow);box-sizing:border-box;overflow:hidden}.staff-summary-label{color:var(--muted);font-size:12px;margin-bottom:10px}.staff-summary-value{color:var(--text);font-size:29px;font-weight:800;line-height:1.15;overflow-wrap:anywhere;word-break:break-word;white-space:normal}.staff-summary-text{font-size:22px}
         /* Sidebar navigation: button-based navigation, no radio circles. */
         .sidebar-navigation-title{font-size:12px;color:var(--text);font-weight:700;margin:0 0 7px 0}
+        /* Compact navigation rail mirrors the collapsible icon rail in the reference video. */
+        section[data-testid="stSidebar"]:has(.sidebar-compact-mode){width:76px!important;min-width:76px!important;max-width:76px!important}
+        section[data-testid="stSidebar"]:has(.sidebar-compact-mode)>div{width:76px!important;min-width:76px!important}
+        section[data-testid="stSidebar"]:has(.sidebar-compact-mode) [data-testid="stButton"]>button{justify-content:center!important;text-align:center!important;padding:7px 3px!important;min-height:42px!important}
+        section[data-testid="stSidebar"]:has(.sidebar-compact-mode) [data-testid="stButton"]>button p{font-size:19px!important;text-align:center!important}
+        section[data-testid="stSidebar"]:has(.sidebar-compact-mode) .sidebar-brand,
+        section[data-testid="stSidebar"]:has(.sidebar-compact-mode) .sidebar-sub,
+        section[data-testid="stSidebar"]:has(.sidebar-compact-mode) .sidebar-navigation-title,
+        section[data-testid="stSidebar"]:has(.sidebar-compact-mode) [data-testid="stSelectbox"],
+        section[data-testid="stSidebar"]:has(.sidebar-compact-mode) [data-testid="stCaptionContainer"]{display:none!important}
+
         [data-testid="stSidebar"] .stButton{margin:0!important}
         [data-testid="stSidebar"] .stButton>button{border-radius:9px!important;min-height:38px!important;padding:7px 10px!important;text-align:left!important;justify-content:flex-start!important;font-size:13px!important;font-weight:500!important;box-shadow:none!important}
         [data-testid="stSidebar"] .stButton>button p{font-size:13px!important;text-align:left!important;margin:0!important}
@@ -2126,12 +2144,22 @@ def top_nav(db, user):
     st.markdown(f'<div class="top-user" style="text-align:left">{user.full_name} • {user.role.title()}</div>', unsafe_allow_html=True)
 
     with st.sidebar:
-        st.markdown('<div class="sidebar-brand">Solar Maintenance</div>', unsafe_allow_html=True)
-        st.markdown(f'<div class="sidebar-sub">{user.full_name} • {user.role.title()}</div>', unsafe_allow_html=True)
-        selected_name = st.selectbox("Plant", list(plant_options.keys()), index=list(plant_options.keys()).index(current_name), key="top_plant")
-        st.session_state.selected_plant_id = plant_options[selected_name]
-        st.divider()
-        st.caption("🟢 System Online")
+        compact_sidebar = bool(st.session_state.get("sidebar_compact", False))
+        if compact_sidebar:
+            st.markdown('<div class="sidebar-compact-mode"></div>', unsafe_allow_html=True)
+            if st.button("»", key="sidebar_expand", use_container_width=True, help="Expand navigation"):
+                st.session_state.sidebar_compact = False
+                st.rerun()
+        else:
+            if st.button("«  Collapse sidebar", key="sidebar_collapse", use_container_width=True):
+                st.session_state.sidebar_compact = True
+                st.rerun()
+            st.markdown('<div class="sidebar-brand">Solar Maintenance</div>', unsafe_allow_html=True)
+            st.markdown(f'<div class="sidebar-sub">{user.full_name} • {user.role.title()}</div>', unsafe_allow_html=True)
+            selected_name = st.selectbox("Plant", list(plant_options.keys()), index=list(plant_options.keys()).index(current_name), key="top_plant")
+            st.session_state.selected_plant_id = plant_options[selected_name]
+            st.divider()
+            st.caption("🟢 System Online")
 
     # Plant Summary is the first page after sign-in. The two weeding workflows
     # are kept separate from the regular cleaning/cutting records.
@@ -2166,20 +2194,34 @@ def top_nav(db, user):
         st.session_state.top_navigation_page = current_page
 
     with st.sidebar:
-        st.divider()
-        st.markdown('<div class="sidebar-navigation-title">Navigation</div>', unsafe_allow_html=True)
+        if not st.session_state.get("sidebar_compact", False):
+            st.divider()
+            st.markdown('<div class="sidebar-navigation-title">Navigation</div>', unsafe_allow_html=True)
+        nav_icons = {
+            "📊 Plant Summary": "📊", "🏠 Overview": "🏠",
+            "🧹 Panel Cleaning": "🧹", "🌿 Grass Cutting": "🌿",
+            "🌾 Chemical Weeding": "🌾", "🔧 Maintenance Inspections": "🔧",
+            "🏗️ Civil Works": "🏗️", "⚠️ Repair & Maintenance": "⚠️",
+            "📈 Reports": "📈", "📋 Activity Log": "📋",
+            "⏰ Reminders": "⏰", "✅ Approvals & Sign-off": "✅",
+            "👥 Users": "👥", "⚙️ Admin": "⚙️",
+        }
         for idx, nav_page in enumerate(pages):
+            compact = st.session_state.get("sidebar_compact", False)
+            button_label = nav_icons.get(nav_page, "•") if compact else nav_page
             if st.button(
-                nav_page,
+                button_label,
                 key=f"sidebar_nav_{idx}",
                 use_container_width=True,
                 type="primary" if nav_page == current_page else "secondary",
+                help=nav_page if compact else None,
             ):
                 st.session_state.top_navigation_page = nav_page
                 st.rerun()
 
         st.markdown("<div style='height:18px'></div>", unsafe_allow_html=True)
-        if st.button("🚪 Sign out", use_container_width=True, key="sidebar_signout_bottom"):
+        signout_label = "🚪" if st.session_state.get("sidebar_compact", False) else "🚪 Sign out"
+        if st.button(signout_label, use_container_width=True, key="sidebar_signout_bottom", help="Sign out"):
             st.session_state.clear()
             st.rerun()
 
@@ -2315,7 +2357,7 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
     # DPV uses the same supplied clean satellite image for both map modes.
     ork_grass_reference = plant_code == "ORK" and map_mode == "grass"
     dpv_reference = plant_code == "DPV"
-    clean_panel_reference = plant_code in {"MDP", "MTR"} and map_mode == "panel"
+    clean_panel_reference = False  # MDP and MTR panel maps now render their registered table overlays.
     if ork_grass_reference:
         selected_satellite = "Aerial Solar Farm Zone Map.png"
     elif plant_code == "DPV" and map_mode == "grass":
@@ -2418,12 +2460,11 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                     showlegend=False))
             else:
                 # DPV panel cleaning: draw individual table traces over the 17
-                # visible panel banks. The current DPV register contains 79 tables
-                # (not the legacy 366-table assumption used by an earlier layout).
+                # visible panel banks. The current DPV register contains 366 tables.
                 # Every table receives its own red/green status overlay and hover label.
                 panel_records = merged_map_records(panel_category, "Weeding Panel Cleaning", "Table")
                 table_assets = asset_list(plant, "Table")
-                # DPV: 17 visible panel banks, allocated to exactly 79
+                # DPV: 17 visible panel banks, allocated to exactly 366
                 # registered solar tables. The former overlay began too far
                 # to the right; shift each bank left while retaining its width
                 # and keeping every rectangle within the image canvas.
@@ -2454,11 +2495,11 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                     )
                     for left, top, right, bottom in dpv_array_regions
                 ]
-                # Exactly 79 table traces: 11 banks x 5 + 6 banks x 4.
-                trace_counts = [5] * 11 + [4] * 6
-                if len(table_assets) != 79 or sum(trace_counts) != 79:
+                # Exactly 366 table traces distributed across all 17 banks.
+                trace_counts = [22] * 9 + [21] * 8
+                if len(table_assets) != 366 or sum(trace_counts) != 366:
                     raise ValueError(
-                        f"DPV layout requires exactly 79 registered tables; "
+                        f"DPV layout requires exactly 366 registered tables; "
                         f"found {len(table_assets)}"
                     )
                 table_cursor = 0
@@ -2717,16 +2758,17 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
             # four upper groups with 9, 6, 7, and 8 rows, followed by four
             # lower groups with 10 rows each (70 rows total).
             counts = [9, 6, 7, 8, 10, 10, 10, 10]
-        elif plant_code == "ORK" and len(block_specs) == 7 and len(assets) == 79:
-            # Allocate all 79 ORK table records across the seven mapped panel banks.
-            # Counts are proportional to the visible footprint sizes and sum to 79.
-            counts = [2, 9, 11, 19, 21, 3, 14]
+        elif plant_code == "ORK" and len(block_specs) == 7 and len(assets) == 51:
+            # Allocate all 51 ORK table records across its seven mapped panel banks.
+            # The allocation follows the relative bank sizes in the existing layout.
+            counts = [2, 6, 7, 13, 14, 2, 7]
         elif plant_code == "MDP" and len(block_specs) == 21 and len(assets) == 220:
             # Exact MDP sketch counts: 11x5 main grid, then the remaining banks.
             counts = [55, 9, 11, 5, 11, 11, 8, 2, 11, 11, 11, 7, 7, 7, 7, 5, 5, 5, 9, 11, 12]
-        elif plant_code == "MTR" and len(block_specs) == 11 and len(assets) == 102:
-            # Exact MTR sketch counts: 5, 5, 5, 1, 1, 1, 15, 20, 23, 21, 5.
-            counts = [5, 5, 5, 1, 1, 1, 15, 20, 23, 21, 5]
+        elif plant_code == "MTR" and len(block_specs) == 11 and len(assets) == 110:
+            # Allocate all 110 MTR table records across the 11 mapped panel banks.
+            # Bank proportions retain the supplied layout while accounting for every table.
+            counts = [5, 5, 5, 1, 1, 1, 16, 22, 25, 23, 6]
         elif plant_code == "DPV" and len(block_specs) == 10 and len(assets) == 366:
             # Keep all 366 table indicators distributed across the two-row sketch.
             counts = [37, 37, 37, 37, 37, 37, 36, 36, 36, 36]
@@ -2921,12 +2963,8 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
             polygon = [tl, tr, br, bl, tl]
             is_done = asset in completed
             if map_mode in ("both", "panel"):
-                # MTR panel-cleaning layout: every table remains red until the
-                # requested design is changed; completion status does not recolour it.
-                if plant_code in {"MDP", "MTR"}:
-                    fill_color = "#ff4e59"
-                else:
-                    fill_color = "#16c982" if is_done else "#ff4e59"
+                # Every plant table reflects its saved maintenance status.
+                fill_color = "#16c982" if is_done else "#ff4e59"
                 hover_text = f"{asset}<br>Panel cleaning: {'Completed' if is_done else 'Pending'}"
                 if map_mode == "both" and zone_assets:
                     zone_idx = min(zone_count - 1, int(asset_index * zone_count / max(1, len(assets))))
@@ -2943,7 +2981,7 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                 y=[img_height - y * scale_y for x, y in polygon],
                 mode="lines", fill="toself",
                 fillcolor=fill_color,
-                line=dict(color="#ff4e59" if plant_code == "MTR" and map_mode in ("both", "panel") else "#062337", width=1),
+                line=dict(color="#062337", width=1),
                 hoverinfo="text",
                 text=[hover_text] * len(polygon),
                 showlegend=False,
@@ -3846,8 +3884,6 @@ def overview_page(db, user, plant):
     repair_counts = {a: int(c) for a, c in repair_rows}
 
     st.markdown("## Maintenance Productivity")
-    st.caption("Compact operational view — cleaning, grass cutting and repair/maintenance status.")
-
     panel_col, grass_col, repair_col = st.columns(3, gap="medium")
 
     with panel_col:
