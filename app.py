@@ -8472,6 +8472,70 @@ def _solar_sop_followup_options(procedure, pages, language="English"):
     return options
 
 
+
+def _solar_sop_answer_purpose_scope(procedure, pages, language="English"):
+    """Return only the selected SOP's Purpose and Scope content."""
+    selected_pages = _solar_sop_pages_for_procedure(procedure, pages)
+    source_parts = []
+    seen = set()
+    for item in sorted(selected_pages, key=lambda x: (x.get("page") or 0)):
+        body = re.sub(r"\s+", " ", (item.get("text") or "")).strip()
+        if body and body.casefold() not in seen:
+            seen.add(body.casefold())
+            source_parts.append(body)
+    source_context = "\n\n".join(source_parts)
+
+    language_instruction = (
+        "Write the answer in English. Where the source includes Sinhala text "
+        "alongside the English Purpose and Scope, preserve that Sinhala text too."
+        if language == "English"
+        else "Write the answer in Sinhala only. Use the Sinhala Purpose and Scope "
+             "wording present in the source; do not add English translations."
+    )
+    system_prompt = """
+You are an exact-source extraction assistant for the Vidullanka PLC MDP Solar SOP.
+Use ONLY the supplied selected SOP source text.
+The user selected the button "Purpose and scope".
+Return ONLY the content under the source headings "Purpose" and "Scope"
+(or their bilingual equivalents). Include both sections, in their original
+order, with their complete explanatory paragraphs.
+Do not answer with prerequisites, responsibilities, PPE, safety precautions,
+procedure steps, checklist details, or unrelated content.
+Do not paraphrase, summarize, expand, infer, or invent. Preserve technical
+terms, plant names, and the meaning of the source. If the source contains
+both English and Sinhala versions, preserve both versions without mixing
+sentences or creating a new translation.
+Use clear headings **Purpose** and **Scope**. Do not mention PDF pages.
+If either section is not present in the supplied source, state that it is not
+specified rather than guessing.
+""".strip()
+    user_prompt = f"""
+Selected SOP: {procedure['number']} — {procedure['title']}
+Language preference: {language_instruction}
+
+SELECTED SOP SOURCE TEXT:
+{source_context[:24000]}
+
+Extract the complete Purpose and Scope sections only.
+""".strip()
+
+    generated = _solar_sop_llm_completion(
+        system_prompt, user_prompt, max_tokens=1400
+    )
+    if generated:
+        return generated.strip()
+
+    # Safe fallback: show the selected SOP text rather than generating
+    # unrelated or unsupported content when the model is unavailable.
+    return (
+        "**Purpose and Scope could not be generated automatically.** "
+        "Please check the selected SOP source text or configure the SOP agent model."
+        if language == "English"
+        else "**අරමුණ සහ විෂය පථය ස්වයංක්‍රීයව ලබාගත නොහැකි විය.** "
+             "කරුණාකර තෝරාගත් SOP මූලාශ්‍රය පරීක්ෂා කරන්න."
+    )
+
+
 def render_solar_sop_agent(selected_plant=None):
     """Guided English/Sinhala SOP chat with topic shortcuts and follow-up choices."""
     defaults = {
@@ -8807,13 +8871,22 @@ def render_solar_sop_agent(selected_plant=None):
                                 f"Using only {selected_procedure['number']} — "
                                 f"{selected_procedure['title']}: {option_question}"
                             )
-                            followup_response, _ = answer_from_mdp_sop(
-                                contextual_question,
-                                selected_pages,
-                                language,
-                                history=st.session_state.solar_sop_chat_history,
-                                thread_id=st.session_state.solar_sop_thread_id,
-                            )
+                            if option_label in ("Purpose and scope", "අරමුණ සහ විෂය පථය"):
+                                # This option must return the actual Purpose and
+                                # Scope sections from the selected SOP only.
+                                followup_response = _solar_sop_answer_purpose_scope(
+                                    selected_procedure, selected_pages, language
+                                )
+                            else:
+                                # Keep every other follow-up option's existing
+                                # behaviour unchanged.
+                                followup_response, _ = answer_from_mdp_sop(
+                                    contextual_question,
+                                    selected_pages,
+                                    language,
+                                    history=st.session_state.solar_sop_chat_history,
+                                    thread_id=st.session_state.solar_sop_thread_id,
+                                )
                             st.session_state.solar_sop_chat_history.append(
                                 {"role": "assistant", "content": followup_response}
                             )
