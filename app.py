@@ -4,7 +4,7 @@ import re
 import io 
 import json 
 import base64
-import uuid   
+import uuid  
 import hashlib
 import hmac
 import smtplib
@@ -7771,9 +7771,13 @@ def answer_from_mdp_sop(question, pages, language="English", history=None, threa
     responsible = _solar_sop_responsible_person(page_context)
     if responsible == "Not explicitly specified in the relevant SOP section":
         responsible = _solar_sop_responsible_person(pages)
-    checklist_reference = _solar_sop_checklist_reference(page_context)
-    if not checklist_reference:
-        checklist_reference = _solar_sop_checklist_reference(pages)
+    # Use the checklist explicitly mapped to this SOP. Do not scan the full
+    # PDF or neighbouring pages: adjacent SOPs can contain different CHK IDs.
+    checklist_reference = (
+        selected_index_entry.get("checklist")
+        if selected_index_entry
+        else _solar_sop_checklist_reference(page_context)
+    )
 
     # Preserve source page boundaries and include all retrieved paragraphs.
     context_parts = []
@@ -7823,7 +7827,10 @@ REQUIRED ANSWER LAYOUT
    Do not append another descriptive title, category, subsection name, or
    alternative wording to the SOP Title.
 4. Include **Checklist reference** only when an official checklist reference
-   is explicitly present in the selected SOP section.
+   is explicitly present in the selected SOP section. When the selected SOP
+   has a checklist identifier in SOURCE METADATA, display only that exact
+   identifier. Do not add a second checklist identifier from another SOP or
+   from a neighbouring section.
 5. Include **Responsible person/role** using the SOP Owner or explicitly stated
    responsible person/role from the selected source. For SOP-001, use the
    source's SOP Owner value, "Vidul Madampe SPP (MDP)", when it is present.
@@ -7954,9 +7961,7 @@ question, use a logical flow and do not omit relevant source-supported steps.
 
     if language == "Sinhala":
         fallback_text = (
-            "විස්තරාත්මක සංවාදමය පිළිතුරු ලබාගැනීමට SOP_AGENT_MODEL සහ "
-            "GROQ_API_KEY හෝ OPENAI_API_KEY වින්‍යාස කළ යුතුය.\n\n"
-            "පහත දැක්වෙන්නේ අදාළ SOP වෙතින් ලබාගත් මූලාශ්‍ර කොටස් පමණි:\n\n"
+            "අදාළ SOP වෙතින් ලබාගත් මූලාශ්‍ර තොරතුරු පහත දැක්වේ:\n\n"
             + "\n".join(f"- {item}" for item in answer_items[:10])
         )
         fallback_text = _solar_sop_translate(fallback_text, "Sinhala")
@@ -7970,8 +7975,6 @@ question, use a logical flow and do not omit relevant source-supported steps.
         + f"- **Responsible person/role:** {responsible}\n\n"
         "**Relevant source details**\n\n"
         + "\n".join(f"- {item}" for item in answer_items)
-        + "\n\n*For a complete conversational explanation, configure the SOP agent's "
-          "OpenAI-compatible model key (Groq or OpenAI).*"
     )
     return response, matches
 
@@ -8308,14 +8311,14 @@ def _solar_sop_procedure_catalog():
         {"number": "VLL/MDP/SOP-002", "title": "Location Responsibilities", "start": 6, "end": 8},
         {"number": "VLL/MDP/SOP-003", "title": "Lock out Tagout System", "start": 9, "end": 10},
         {"number": "VLL/MDP/SOP-004", "title": "Standard Start-up Operation After the Short-Term Suspension of Operation (Within 24 Hours)", "start": 11, "end": 14},
-        {"number": "VLL/MDP/SOP-005", "title": "Daily Inspection (VLL/MDP/CHK-001)", "start": 15, "end": 19},
-        {"number": "VLL/MDP/SOP-006", "title": "Panel Inspection (VLL/MDP/CHK-002)", "start": 20, "end": 23},
-        {"number": "VLL/MDP/SOP-007", "title": "Inverters Inspection (VLL/MDP/CHK-003)", "start": 24, "end": 27},
-        {"number": "VLL/MDP/SOP-008", "title": "DC Cables Inspection (VLL/MDP/CHK-004)", "start": 28, "end": 31},
-        {"number": "VLL/MDP/SOP-009", "title": "MDB Inspection (VLL/MDP/CHK-005)", "start": 32, "end": 36},
-        {"number": "VLL/MDP/SOP-010", "title": "Switchyard Inspection (VLL/MDP/CHK-006)", "start": 37, "end": 41},
-        {"number": "VLL/MDP/SOP-011", "title": "Diesel Generator Inspection (VLL/MDP/CHK-007)", "start": 42, "end": 43},
-        {"number": "VLL/MDP/SOP-012", "title": "A/C Maintenance (VLL/MDP/CHK-008)", "start": 44, "end": 49},
+        {"number": "VLL/MDP/SOP-005", "title": "Daily Inspection", "checklist": "VLL/MDP/CHK-001", "start": 15, "end": 19},
+        {"number": "VLL/MDP/SOP-006", "title": "Panel Inspection", "checklist": "VLL/MDP/CHK-002", "start": 20, "end": 23},
+        {"number": "VLL/MDP/SOP-007", "title": "Inverters Inspection", "checklist": "VLL/MDP/CHK-003", "start": 24, "end": 27},
+        {"number": "VLL/MDP/SOP-008", "title": "DC Cables Inspection", "checklist": "VLL/MDP/CHK-004", "start": 28, "end": 31},
+        {"number": "VLL/MDP/SOP-009", "title": "MDB Inspection", "checklist": "VLL/MDP/CHK-005", "start": 32, "end": 36},
+        {"number": "VLL/MDP/SOP-010", "title": "Switchyard Inspection", "checklist": "VLL/MDP/CHK-006", "start": 37, "end": 41},
+        {"number": "VLL/MDP/SOP-011", "title": "Diesel Generator Inspection", "checklist": "VLL/MDP/CHK-007", "start": 42, "end": 43},
+        {"number": "VLL/MDP/SOP-012", "title": "A/C Maintenance", "checklist": "VLL/MDP/CHK-008", "start": 44, "end": 49},
         {"number": "VLL/MDP/SOP-013", "title": "Authority Level for Plant Shut Down Purpose", "start": 50, "end": 50},
         {"number": "VLL/MDP/SOP-014", "title": "Inventory Process", "start": 51, "end": 54},
     ]
@@ -8434,6 +8437,41 @@ def _solar_sop_pages_for_procedure(procedure, pages):
     ]
 
 
+def _solar_sop_followup_options(procedure, pages, language="English"):
+    """Return only follow-up areas actually supported by the selected SOP."""
+    source_text = " ".join(
+        re.sub(r"\s+", " ", item.get("text") or "")
+        for item in (pages or [])
+    ).casefold()
+
+    candidates = [
+        (("purpose", "scope"),
+         ("Purpose and scope", "Explain the purpose and scope."),
+         ("අරමුණ සහ විෂය පථය", "Explain the purpose and scope.")),
+        (("prerequisite", "ppe", "personal protective", "protective equipment"),
+         ("Prerequisites and PPE", "What prerequisites and PPE are required?"),
+         ("පෙර සූදානම සහ PPE", "What prerequisites and PPE are required?")),
+        (("responsib", "responsible person", "sop owner", "duties"),
+         ("Responsibilities", "Who is responsible and what are their duties?"),
+         ("වගකීම්", "Who is responsible and what are their duties?")),
+        (("safety", "hazard", "precaution", "risk"),
+         ("Safety precautions", "Explain the safety precautions and hazards."),
+         ("ආරක්ෂක පූර්වෝපායන්", "Explain the safety precautions and hazards.")),
+        (("procedure", "step", "operation", "maintenance", "process"),
+         ("Step-by-step instructions", "Explain the procedure step by step."),
+         ("පියවරෙන් පියවර උපදෙස්", "Explain the procedure step by step.")),
+        (("checklist", "record", "report", "form", "chk-"),
+         ("Checklist and records", "What checklist and records are required?"),
+         ("පිරික්සුම් ලැයිස්තුව සහ වාර්තා", "What checklist and records are required?")),
+    ]
+
+    options = []
+    for keywords, english_option, sinhala_option in candidates:
+        if any(keyword in source_text for keyword in keywords):
+            options.append(english_option if language == "English" else sinhala_option)
+    return options
+
+
 def render_solar_sop_agent(selected_plant=None):
     """Guided English/Sinhala SOP chat with topic shortcuts and follow-up choices."""
     defaults = {
@@ -8536,10 +8574,10 @@ def render_solar_sop_agent(selected_plant=None):
                 "DC cable inspection (CHK-004)",
                 "MDB inspection (CHK-005)",
                 "Switchyard inspection (CHK-006)",
-                "A/C maintenance (CHK-007)",
+                "A/C maintenance (CHK-008)",
                 "Lockout / Tagout (SOP-003)",
                 "Plant start-up after suspension (SOP-004)",
-                "Plant shutdown approval (SOP-012)",
+                "Plant shutdown approval (SOP-013)",
                 "Function and location responsibilities",
                 "Inventory process",
             ]
@@ -8563,10 +8601,10 @@ def render_solar_sop_agent(selected_plant=None):
                 "DC කේබල් පරීක්ෂාව (CHK-004)",
                 "MDB පරීක්ෂාව (CHK-005)",
                 "Switchyard පරීක්ෂාව (CHK-006)",
-                "වායු සමීකරණ නඩත්තුව (CHK-007)",
+                "වායු සමීකරණ නඩත්තුව (CHK-008)",
                 "Lockout / Tagout (SOP-003)",
                 "නැවත ආරම්භ කිරීම (SOP-004)",
-                "බලාගාරය වසා දැමීමේ අනුමැතිය (SOP-012)",
+                "බලාගාරය වසා දැමීමේ අනුමැතිය (SOP-013)",
                 "කාර්යයන් සහ ස්ථාන වගකීම්",
                 "ගබඩා සහ තොග ක්‍රියාවලිය",
             ]
@@ -8740,29 +8778,20 @@ def render_solar_sop_agent(selected_plant=None):
             if selected_procedure:
                 # Stage 4: after the selected SOP answer, offer focused next
                 # questions. These remain tied to the selected procedure.
-                if language == "English":
-                    followup_options = [
-                        ("Purpose and scope", "Explain the purpose and scope."),
-                        ("Prerequisites and PPE", "What prerequisites and PPE are required?"),
-                        ("Responsibilities", "Who is responsible and what are their duties?"),
-                        ("Safety precautions", "Explain the safety precautions and hazards."),
-                        ("Step-by-step instructions", "Explain the procedure step by step."),
-                        ("Checklist and records", "What checklist and records are required?"),
-                    ]
-                    followup_heading = "What would you like to know next?"
-                else:
-                    followup_options = [
-                        ("අරමුණ සහ විෂය පථය", "Explain the purpose and scope."),
-                        ("පෙර සූදානම සහ PPE", "What prerequisites and PPE are required?"),
-                        ("වගකීම්", "Who is responsible and what are their duties?"),
-                        ("ආරක්ෂක පූර්වෝපායන්", "Explain the safety precautions and hazards."),
-                        ("පියවරෙන් පියවර උපදෙස්", "Explain the procedure step by step."),
-                        ("පිරික්සුම් ලැයිස්තුව සහ වාර්තා", "What checklist and records are required?"),
-                    ]
-                    followup_heading = "ඊළඟට දැනගැනීමට අවශ්‍ය කුමක්ද?"
+                followup_options = _solar_sop_followup_options(
+                    selected_procedure,
+                    _solar_sop_pages_for_procedure(selected_procedure, pages),
+                    language,
+                )
+                followup_heading = (
+                    "What would you like to know next?"
+                    if language == "English"
+                    else "ඊළඟට දැනගැනීමට අවශ්‍ය කුමක්ද?"
+                )
 
-                st.markdown(f"**{followup_heading}**")
-                followup_columns = st.columns(2)
+                if followup_options:
+                    st.markdown(f"**{followup_heading}**")
+                followup_columns = st.columns(2) if followup_options else []
                 for option_index, (option_label, option_question) in enumerate(followup_options):
                     with followup_columns[option_index % 2]:
                         if st.button(
