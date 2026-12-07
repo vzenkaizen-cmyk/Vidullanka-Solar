@@ -2163,13 +2163,7 @@ def top_nav(db, user):
         compact_sidebar = bool(st.session_state.get("sidebar_compact", False))
         if compact_sidebar:
             st.markdown('<div class="sidebar-compact-mode"></div>', unsafe_allow_html=True)
-            if st.button("»", key="sidebar_expand", use_container_width=True, help="Expand navigation"):
-                st.session_state.sidebar_compact = False
-                st.rerun()
         else:
-            if st.button("«  Collapse sidebar", key="sidebar_collapse", use_container_width=True):
-                st.session_state.sidebar_compact = True
-                st.rerun()
             st.markdown('<div class="sidebar-brand">Solar Maintenance</div>', unsafe_allow_html=True)
             st.markdown(f'<div class="sidebar-sub">{user.full_name} • {user.role.title()}</div>', unsafe_allow_html=True)
             selected_name = st.selectbox("Plant", list(plant_options.keys()), index=list(plant_options.keys()).index(current_name), key="top_plant")
@@ -2214,13 +2208,13 @@ def top_nav(db, user):
             st.divider()
             st.markdown('<div class="sidebar-navigation-title">Navigation</div>', unsafe_allow_html=True)
         nav_icons = {
-            "📊 Plant Summary": "📊", "🏠 Overview": "🏠",
-            "🧹 Panel Cleaning": "🧹", "🌿 Grass Cutting": "🌿",
-            "🌾 Chemical Weeding": "🌾", "🔧 Maintenance Inspections": "🔧",
-            "🏗️ Civil Works": "🏗️", "⚠️ Repair & Maintenance": "⚠️",
-            "📈 Reports": "📈", "📋 Activity Log": "📋",
-            "⏰ Reminders": "⏰", "✅ Approvals & Sign-off": "✅",
-            "👥 Users": "👥", "⚙️ Admin": "⚙️",
+            "📊 Plant Summary": "▦", "🏠 Overview": "⌂",
+            "🧹 Panel Cleaning": "▤", "🌿 Grass Cutting": "♧",
+            "🌾 Chemical Weeding": "⌁", "🔧 Maintenance Inspections": "⚒",
+            "🏗️ Civil Works": "▧", "⚠️ Repair & Maintenance": "⚠",
+            "📈 Reports": "▥", "📋 Activity Log": "▣",
+            "⏰ Reminders": "◷", "✅ Approvals & Sign-off": "✓",
+            "👥 Users": "♙", "⚙️ Admin": "⚙",
         }
         for idx, nav_page in enumerate(pages):
             compact = st.session_state.get("sidebar_compact", False)
@@ -2235,8 +2229,17 @@ def top_nav(db, user):
                 st.session_state.top_navigation_page = nav_page
                 st.rerun()
 
-        st.markdown("<div style='height:18px'></div>", unsafe_allow_html=True)
-        signout_label = "🚪" if st.session_state.get("sidebar_compact", False) else "🚪 Sign out"
+        st.markdown("<div style='height:12px'></div>", unsafe_allow_html=True)
+        compact = st.session_state.get("sidebar_compact", False)
+        toggle_label = "»" if compact else "☰  Collapse"
+        toggle_key = "sidebar_expand_bottom" if compact else "sidebar_collapse_bottom"
+        if st.button(
+            toggle_label, use_container_width=True, key=toggle_key,
+            help="Expand navigation" if compact else "Collapse navigation",
+        ):
+            st.session_state.sidebar_compact = not compact
+            st.rerun()
+        signout_label = "🚪" if compact else "🚪 Sign out"
         if st.button(signout_label, use_container_width=True, key="sidebar_signout_bottom", help="Sign out"):
             st.session_state.clear()
             st.rerun()
@@ -2376,7 +2379,8 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
     clean_panel_reference = False  # MDP and MTR panel maps now render their registered table overlays.
     if ork_grass_reference:
         selected_satellite = "Aerial Solar Farm Zone Map.png"
-    elif plant_code == "DPV" and map_mode == "grass":
+    elif plant_code == "DPV":
+        # Both DPV maintenance views use the same supplied satellite reference.
         selected_satellite = "Color-Coded Solar Farm Zones.png"
     else:
         selected_satellite = satellite_files.get(plant_code, "HR1.jpeg")
@@ -3304,41 +3308,48 @@ def _add_months_to_date(value, months):
 
 
 def maintenance_cycle_plan(start_date, end_date, category, anchor_date=None):
-    """Return rolling maintenance-cycle windows beginning at the first record.
+    """Return fixed calendar maintenance-cycle windows intersecting the date range.
 
-    The windows are anchored to the first completed maintenance record.
-    Panel Cleaning uses six-month windows and Grass Cutting uses three-month
-    windows. Irregularly dated work can be combined within its window, but
-    completion does not carry over into the next window.
+    Panel Cleaning: Jan-Jun and Jul-Dec (2 cycles per year).
+    Grass Cutting: Jan-Apr, May-Aug and Sep-Dec (3 cycles per year).
     """
     if category not in ("Panel Cleaning", "Grass Cutting") or start_date > end_date:
         return []
 
-    months_per_cycle = 6 if category == "Panel Cleaning" else 3
-    anchor = anchor_date or start_date
+    months_per_cycle = 6 if category == "Panel Cleaning" else 4
+    first_months = (1, 7) if category == "Panel Cleaning" else (1, 5, 9)
     windows = []
-    cycle_index = 0
-    period_start = anchor
-    while period_start <= end_date:
-        next_start = _add_months_to_date(anchor, (cycle_index + 1) * months_per_cycle)
-        window_end = min(next_start - timedelta(days=1), end_date)
-        if period_start <= window_end:
-            windows.append((period_start, window_end))
-        cycle_index += 1
-        period_start = next_start
+    cursor = date(start_date.year, first_months[0], 1)
+
+    # Start at the calendar cycle containing start_date.
+    while cursor <= start_date:
+        next_month = cursor.month + months_per_cycle
+        next_year = cursor.year + (next_month - 1) // 12
+        next_month = (next_month - 1) % 12 + 1
+        nxt = date(next_year, next_month, 1)
+        if nxt > start_date:
+            break
+        cursor = nxt
+
+    while cursor <= end_date:
+        next_month = cursor.month + months_per_cycle
+        next_year = cursor.year + (next_month - 1) // 12
+        next_month = (next_month - 1) % 12 + 1
+        nxt = date(next_year, next_month, 1)
+        window_start = max(cursor, start_date)
+        window_end = min(nxt - timedelta(days=1), end_date)
+        if window_start <= window_end:
+            windows.append((window_start, window_end))
+        cursor = nxt
     return windows
 
 
 def maintenance_cycle_summary(db, plant, start_date, end_date, category):
-    """Count completed maintenance cycles inside date windows anchored to first work.
+    """Count completed calendar cycles from the plant's saved activity log.
 
-    Panel Cleaning: every configured solar table must be cleaned within each
-    six-month window. Grass Cutting: every configured zone must be completed
-    within each three-month window. Each window starts from the first recorded
-    completed maintenance date, not from a calendar quarter or year.
-
-    Work may be recorded on any dates inside a window. It is not carried into
-    the next window, and duplicate records for one asset count only once.
+    Each asset can be recorded on different dates inside a cycle. A cycle is
+    complete only when all registered tables/zones are represented as completed
+    during that same calendar window. Repeated records never inflate the count.
     """
     if category not in ("Panel Cleaning", "Grass Cutting") or start_date > end_date:
         return 0, 0
@@ -3348,23 +3359,15 @@ def maintenance_cycle_summary(db, plant, start_date, end_date, category):
         ["Panel Cleaning", "Weeding Panel Cleaning"]
         if is_panel else ["Grass Cutting", "Weeding Grass Cutting"]
     )
-
-    plant_identity = (
-        f"{getattr(plant, 'code', '')} {getattr(plant, 'name', '')}"
-    ).upper().replace(" ", "")
-    is_hrn1 = "HS1" in plant_identity or "HRN1" in plant_identity
+    identity = f"{getattr(plant, 'code', '')} {getattr(plant, 'name', '')}".upper().replace(" ", "")
+    is_hrn1 = "HS1" in identity or "HRN1" in identity
 
     if is_panel:
-        expected_assets = (
-            [f"T-{i:02d}" for i in range(1, 81)]
-            if is_hrn1 else asset_list(plant, "Table")
-        )
+        expected_assets = [f"T-{i:02d}" for i in range(1, 81)] if is_hrn1 else asset_list(plant, "Table")
         zone_trace_map = {}
-        months_per_cycle = 6
     else:
         expected_assets = asset_list(plant, "Zone")
         zone_trace_map = {}
-        months_per_cycle = 3
         if is_hrn1:
             trace_counts = [13, 12, 7, 7, 7, 7, 7, 7, 7, 6]
             cursor = 1
@@ -3374,7 +3377,7 @@ def maintenance_cycle_summary(db, plant, start_date, end_date, category):
                 ]
                 cursor += trace_count
 
-    def _asset_key(value):
+    def asset_key(value):
         value = str(value or "").strip().upper()
         value = re.sub(r"^(?:TABLE)[\s_-]*", "T-", value)
         value = re.sub(r"^(?:ZONE)[\s_-]*", "Z-", value)
@@ -3390,7 +3393,7 @@ def maintenance_cycle_summary(db, plant, start_date, end_date, category):
                 return f"Z-{int(match.group(2)):02d}"
         return re.sub(r"\s+", "", value)
 
-    def _is_completed(value):
+    def is_completed(value):
         normalized = str(value or "").strip().lower()
         if not normalized or any(flag in normalized for flag in (
             "not completed", "not-completed", "pending", "failed", "not ok", "red"
@@ -3405,11 +3408,15 @@ def maintenance_cycle_summary(db, plant, start_date, end_date, category):
             or normalized.endswith("- completed")
         )
 
-    required = {_asset_key(asset) for asset in expected_assets}
+    required = {asset_key(asset) for asset in expected_assets}
     valid_assets = set(required)
     for traces in zone_trace_map.values():
-        valid_assets.update(_asset_key(trace) for trace in traces)
+        valid_assets.update(asset_key(trace) for trace in traces)
     if not required:
+        return 0, 0
+
+    cycle_windows = maintenance_cycle_plan(start_date, end_date, category)
+    if not cycle_windows:
         return 0, 0
 
     rows = (
@@ -3417,68 +3424,46 @@ def maintenance_cycle_summary(db, plant, start_date, end_date, category):
         .filter(
             MaintenanceRecord.plant_id == plant.id,
             MaintenanceRecord.category.in_(categories),
-            MaintenanceRecord.task_date >= date(2023, 1, 1),
+            MaintenanceRecord.task_date >= start_date,
             MaintenanceRecord.task_date <= end_date,
         )
         .order_by(MaintenanceRecord.task_date.asc(), MaintenanceRecord.id.asc())
         .all()
     )
 
-    # Convert each saved record into the assets actually completed on that date.
     completed_by_date = {}
     for row in rows:
         day_assets = completed_by_date.setdefault(row.task_date, set())
-        row_asset = _asset_key(row.asset_id)
-        if _is_completed(row.status) and row_asset in valid_assets:
+        row_asset = asset_key(row.asset_id)
+        if is_completed(row.status) and row_asset in valid_assets:
             day_assets.add(row_asset)
 
         details = parse_details(row)
         table_checks = details.get("table_checks", {}) if isinstance(details, dict) else {}
         if isinstance(table_checks, dict):
             for table_id, check_value in table_checks.items():
-                table_asset = _asset_key(table_id)
-                if _is_completed(check_value) and table_asset in valid_assets:
+                table_asset = asset_key(table_id)
+                if is_completed(check_value) and table_asset in valid_assets:
                     day_assets.add(table_asset)
 
-    # The first real completed activity anchors this plant/category's cycle
-    # schedule. Pending-only records do not start the cycle clock.
-    activity_dates = [
-        record_date for record_date, assets in completed_by_date.items()
-        if assets
-    ]
-    if not activity_dates:
-        return 0, 0
-    anchor_date = min(activity_dates)
-
-    cycle_windows = maintenance_cycle_plan(
-        anchor_date, end_date, category, anchor_date=anchor_date
-    )
     completed_cycles = 0
-
     for window_start, window_end in cycle_windows:
         window_assets = set()
         window_tables = set()
         for record_date, assets in completed_by_date.items():
             if window_start <= record_date <= window_end:
                 window_assets.update(assets)
-                window_tables.update(
-                    asset for asset in assets if asset.startswith("T-")
-                )
+                window_tables.update(asset for asset in assets if asset.startswith("T-"))
 
         if is_panel:
             cycle_complete = required.issubset(window_assets)
         else:
-            completed_zones = {
-                asset for asset in window_assets if asset.startswith("Z-")
-            }
-            # HRN 1 also has historical table-level grass-cutting records.
-            # A zone is complete only when every table assigned to it has a
-            # completed record within this same three-month cycle window.
+            completed_zones = {asset for asset in window_assets if asset.startswith("Z-")}
+            # HRN 1 legacy records may store grass cutting at table level.
             if is_hrn1:
                 for zone, traces in zone_trace_map.items():
-                    required_traces = {_asset_key(trace) for trace in traces}
-                    if required_traces.issubset(window_tables):
-                        completed_zones.add(_asset_key(zone))
+                    if {asset_key(trace) for trace in traces}.issubset(window_tables):
+                        completed_zones.add(asset_key(zone))
             cycle_complete = required.issubset(completed_zones)
 
         if cycle_complete:
@@ -4957,32 +4942,43 @@ def _render_inspection_category(db, user, plant, category):
                             for item in group_items:
                                 item_index = item_index_map[item]
 
-                                # CCTV Checks is the main checklist heading. Its five
-                                # individual checks are displayed underneath with indentation.
-                                if item == "CCTV powercable":
-                                    st.markdown(
-                                        '<div class="inspection-item-name" '
-                                        'style="margin-top:8px;font-weight:400;">4. CCTV Checks</div>',
-                                        unsafe_allow_html=True,
-                                    )
-                                    display_label = "CCTV Power Cable"
-                                    child_style = "margin-left:14px;font-weight:400;"
-                                elif item in ("DVR", "CCTV UPS", "CCTV Camera", "CCTV Monitor"):
-                                    display_label = _inspection_display_item(item)
-                                    child_style = "margin-left:14px;font-weight:400;"
-                                elif item == "Lightning Arresters ":
+                                # Display the five CCTV checks as compact cards to reduce scrolling.
+                                cctv_items = (
+                                    "CCTV powercable", "DVR", "CCTV UPS",
+                                    "CCTV Camera", "CCTV Monitor",
+                                )
+                                if item == cctv_items[0]:
+                                    st.markdown("**4. CCTV Checks**")
+                                    cctv_cols = st.columns(3, gap="small")
+                                    for cctv_index, cctv_item in enumerate(cctv_items):
+                                        with cctv_cols[cctv_index % 3]:
+                                            cctv_item_index = item_index_map[cctv_item]
+                                            st.markdown(
+                                                '<div class="cctv-check-card">',
+                                                unsafe_allow_html=True,
+                                            )
+                                            st.markdown(
+                                                f'<div class="inspection-item-name">{_inspection_display_item(cctv_item)}</div>',
+                                                unsafe_allow_html=True,
+                                            )
+                                            _render_inspection_status(
+                                                db, user, plant, category, task_date, cctv_item,
+                                                cctv_item_index, asset, old_record, values, reason_widgets,
+                                            )
+                                            st.markdown('</div>', unsafe_allow_html=True)
+                                    continue
+                                if item in cctv_items:
+                                    continue
+                                if item == "Lightning Arresters ":
                                     display_label = "5. Lightning Arrester"
-                                    child_style = "font-weight:400;"
                                 elif item == "Plant Fire Extinguisher":
                                     display_label = "6. Plant Fire Extinguisher"
-                                    child_style = "font-weight:400;"
                                 else:
                                     display_label = f"{item_index_map[item] + 1}. {_inspection_display_item(item)}"
-                                    child_style = "font-weight:400;"
 
                                 st.markdown(
                                     f'<div class="inspection-item-name" '
-                                    f'style="margin-top:8px;{child_style}">{display_label}</div>',
+                                    f'style="margin-top:8px;font-weight:400;">{display_label}</div>',
                                     unsafe_allow_html=True,
                                 )
                                 _render_inspection_status(
@@ -5293,85 +5289,108 @@ def loss_repair_page(db, user, plant):
     header(plant)
     st.markdown("## Repair & Maintenance")
 
-    tab1, tab2 = st.tabs(["Open Repair Items", "Create Repair Item"])
+    # Include legacy duplicate plant rows for this same site so historical
+    # repair_items remain visible after plant-code/name migrations.
+    code = (getattr(plant, "code", "") or "").strip().upper()
+    aliases = {
+        "HS1": {"HS1", "HRN", "HRN1"},
+        "HRN": {"HS1", "HRN", "HRN1"},
+        "HS2": {"HS2", "HRN2"},
+        "MTR": {"MTR", "MTR-I", "MTR-II"},
+    }.get(code, {code})
+    site_plant_ids = [plant.id]
+    for candidate in db.query(Plant).all():
+        candidate_code = (candidate.code or "").strip().upper()
+        candidate_name = (candidate.name or "").upper().replace(" ", "")
+        if candidate_code in aliases or any(alias.replace("-", "") in candidate_name for alias in aliases):
+            site_plant_ids.append(candidate.id)
+    site_plant_ids = sorted(set(site_plant_ids))
 
-    with tab1:
-        status_filter = st.selectbox("Status", ["All", "Open", "In Progress", "Completed"])
+    all_repairs = (
+        db.query(RepairItem)
+        .filter(RepairItem.plant_id.in_(site_plant_ids))
+        .order_by(RepairItem.created_at.desc(), RepairItem.id.desc())
+        .all()
+    )
+    completed_items = [item for item in all_repairs if item.status == "Completed"]
+    open_items = [item for item in all_repairs if item.status != "Completed"]
+    total_database_repairs = db.query(RepairItem).count()
 
-        q = db.query(RepairItem).filter(RepairItem.plant_id == plant.id)
-        if status_filter != "All":
-            q = q.filter(RepairItem.status == status_filter)
+    completed_tab, create_tab, open_tab = st.tabs([
+        "Completed Items", "Create Repair Item", "Open Repair Items"
+    ])
 
-        repairs = q.order_by(RepairItem.created_at.desc()).all()
+    def render_repair_details(item, allow_update=True):
+        status_icon = {"Open": "🔴", "In Progress": "🟠", "Completed": "🟢"}.get(
+            item.status, "⚪"
+        )
+        with st.expander(
+            f"{status_icon} {item.asset_id} • {item.source_category} • {item.component}"
+        ):
+            a, b, c = st.columns(3)
+            a.write(f"**Issue:** {item.issue or 'Not specified'}")
+            b.write(f"**Loss:** {float(item.loss_percent or 0):.1f}%")
+            c.write(f"**Created:** {item.created_at.strftime('%d %b %Y') if item.created_at else '—'}")
+            if item.completed_at:
+                st.write(f"**Completed:** {item.completed_at.strftime('%d %b %Y')}")
+            if item.reason_not_completed:
+                st.write(f"**Repair remarks:** {item.reason_not_completed}")
+            if not allow_update:
+                return
 
-        if not repairs:
-            st.success("No repair items found.")
+            status_options = ["Open", "In Progress", "Completed"]
+            current_status = item.status if item.status in status_options else "Open"
+            new_status = st.selectbox(
+                "Repair status", status_options,
+                index=status_options.index(current_status),
+                key=f"repair_status_{item.id}",
+            )
+            new_loss = st.number_input(
+                "Estimated loss %", min_value=0.0, max_value=100.0,
+                value=float(item.loss_percent or 0), step=0.5,
+                key=f"loss_{item.id}",
+            )
+            reason = st.text_area(
+                "Why is it not completed? / repair remarks",
+                value=item.reason_not_completed or "",
+                key=f"repair_reason_{item.id}",
+            )
+            if st.button("Save Repair Update", key=f"save_repair_{item.id}"):
+                previous_status = item.status
+                item.status = new_status
+                item.loss_percent = new_loss
+                item.reason_not_completed = reason
+                if new_status == "Completed":
+                    item.completed_at = item.completed_at or datetime.utcnow()
+                else:
+                    item.completed_at = None
+                db.commit()
+                if new_status == "Completed" and previous_status != "Completed":
+                    notify_users(
+                        db, plant.id,
+                        f"🟢 Repair completed: {item.asset_id}",
+                        (
+                            f"Plant: {plant.name}\n"
+                            f"Category: {item.source_category}\n"
+                            f"Asset: {item.asset_id}\n"
+                            f"Component: {item.component}\n"
+                            "The repair item has been marked Completed."
+                        ),
+                        item.source_category, item.asset_id,
+                        notification_type="REPAIR_COMPLETED",
+                    )
+                st.success("Repair item updated.")
+                st.rerun()
+
+    with completed_tab:
+        st.caption(f"{len(completed_items)} completed repair item(s)")
+        if not completed_items:
+            st.info("No completed repair items found for this plant.")
         else:
-            for item in repairs:
-                status_icon = {"Open": "🔴", "In Progress": "🟠", "Completed": "🟢"}.get(
-                    item.status, "⚪"
-                )
+            for item in completed_items:
+                render_repair_details(item, allow_update=False)
 
-                with st.expander(
-                    f"{status_icon} {item.asset_id} • {item.source_category} • {item.component}"
-                ):
-                    a, b, c = st.columns(3)
-                    a.write(f"**Issue:** {item.issue or 'Not specified'}")
-                    b.write(f"**Loss:** {item.loss_percent:.1f}%")
-                    c.write(f"**Created:** {item.created_at.strftime('%d %b %Y')}")
-
-                    new_status = st.selectbox(
-                        "Repair status",
-                        ["Open", "In Progress", "Completed"],
-                        index=["Open", "In Progress", "Completed"].index(item.status),
-                        key=f"repair_status_{item.id}",
-                    )
-
-                    new_loss = st.number_input(
-                        "Estimated loss %",
-                        min_value=0.0, max_value=100.0,
-                        value=float(item.loss_percent or 0),
-                        step=0.5,
-                        key=f"loss_{item.id}",
-                    )
-
-                    reason = st.text_area(
-                        "Why is it not completed? / repair remarks",
-                        value=item.reason_not_completed or "",
-                        key=f"repair_reason_{item.id}",
-                    )
-
-                    if st.button("Save Repair Update", key=f"save_repair_{item.id}"):
-                        item.status = new_status
-                        item.loss_percent = new_loss
-                        item.reason_not_completed = reason
-
-                        if new_status == "Completed":
-                            item.completed_at = datetime.utcnow()
-
-                        db.commit()
-
-                        if new_status == "Completed":
-                            notify_users(
-                                db,
-                                plant.id,
-                                f"🟢 Repair completed: {item.asset_id}",
-                                (
-                                    f"Plant: {plant.name}\n"
-                                    f"Category: {item.source_category}\n"
-                                    f"Asset: {item.asset_id}\n"
-                                    f"Component: {item.component}\n"
-                                    "The repair item has been marked Completed."
-                                ),
-                                item.source_category,
-                                item.asset_id,
-                                notification_type="REPAIR_COMPLETED",
-                            )
-
-                        st.success("Repair item updated.")
-                        st.rerun()
-
-    with tab2:
+    with create_tab:
         st.subheader("Create a repair / loss item")
         category = st.selectbox("Source category", LOSS_REPAIR_CATEGORIES, key="new_repair_cat")
         cfg = PROCESS_CATEGORIES[category]
@@ -5383,7 +5402,6 @@ def loss_repair_page(db, user, plant):
             horizontal=True, key="repair_engineer_assistance"
         )
         loss = st.number_input("Estimated loss %", 0.0, 100.0, 0.0, 0.5)
-
         if st.button("Create Repair Item", type="primary"):
             if not issue.strip():
                 st.error("Enter the issue.")
@@ -5401,32 +5419,36 @@ def loss_repair_page(db, user, plant):
                 )
                 db.add(item)
                 db.commit()
-
                 assistance_required = engineer_assistance == "✓ Yes"
                 notification_title = (
                     f"🛠️ Engineer assistance required: {asset}"
                     if assistance_required else f"🔴 New repair item: {asset}"
                 )
-                # Use the actual issue entered by the user, not a hard-coded example.
-                # The Overview notification renderer displays only the issue and
-                # the engineer-assistance requirement for assistance alerts.
                 notification_message = (
                     f"Issue: {issue.strip()}\nEngineer assistance required: Yes"
-                    if assistance_required
-                    else f"{component}: {issue.strip()}"
+                    if assistance_required else f"{component}: {issue.strip()}"
                 )
                 notify_users(
-                    db,
-                    plant.id,
-                    notification_title,
-                    notification_message,
-                    category,
-                    asset,
+                    db, plant.id, notification_title, notification_message,
+                    category, asset,
                     notification_type="ENGINEER_ASSISTANCE" if assistance_required else "RED_ALERT",
                 )
-
                 st.success("Repair item created and notifications sent.")
                 st.rerun()
+
+    with open_tab:
+        if not all_repairs and total_database_repairs:
+            st.warning(
+                "Repair records exist in the connected database, but none are linked "
+                "to this plant. Check the repair_items.plant_id mapping and confirm "
+                "that the deployed DATABASE_URL points to the same Neon branch as the records."
+            )
+        st.caption(f"{len(open_items)} open / in-progress repair item(s)")
+        if not open_items:
+            st.success("No open repair items found for this plant.")
+        else:
+            for item in open_items:
+                render_repair_details(item, allow_update=True)
 
 
 # ============================================================
