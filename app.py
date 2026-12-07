@@ -3,7 +3,7 @@ import os
 import re   
 import io 
 import json  
-import base64 
+import base64
 import uuid   
 import hashlib 
 import hmac
@@ -948,6 +948,23 @@ def parse_details(rec):
         return {}
 
 
+def maintenance_record_completed(rec, category=None):
+    """Count completed work only when the saved checklist confirms it was done."""
+    if not rec or str(getattr(rec, "status", "") or "").strip().lower() != "completed":
+        return False
+    details = parse_details(rec)
+    items = details.get("items", {}) if isinstance(details, dict) else {}
+    keys = (("Panel/Table Cleaning", "Panel Cleaning") if category == "Panel Cleaning"
+            else ("Grass Cutting",) if category == "Grass Cutting" else ())
+    if isinstance(items, dict):
+        for key in keys:
+            if key in items:
+                return str(items.get(key) or "").strip().lower() in {
+                    "done", "completed", "complete", "yes", "true", "1", "green", "ok"
+                }
+    return True
+
+
 def grass_zone_completion_map(db, plant_id, zone_records, zone_trace_map, start_date=None, end_date=None):
     """Determine zone completion from saved zone checks or complete table-level history.
 
@@ -1219,7 +1236,7 @@ def panel_cleaning_percent(db, plant_id, task_date):
     plant = db.query(Plant).filter(Plant.id == plant_id).first()
     total = plant.table_count
     records = status_map(db, plant_id, "Panel Cleaning", task_date)
-    done = sum(1 for r in records.values() if r.status == "Completed")
+    done = sum(1 for r in records.values() if maintenance_record_completed(r, "Panel Cleaning"))
     return (round(done / total * 100, 1) if total else 0), done, total
 
 
@@ -1227,7 +1244,7 @@ def grass_cutting_percent(db, plant_id, task_date):
     plant = db.query(Plant).filter(Plant.id == plant_id).first()
     total = plant.zone_count
     records = status_map(db, plant_id, "Grass Cutting", task_date)
-    done = sum(1 for r in records.values() if r.status == "Completed")
+    done = sum(1 for r in records.values() if maintenance_record_completed(r, "Grass Cutting"))
     return (round(done / total * 100, 1) if total else 0), done, total
 
 
@@ -1392,13 +1409,13 @@ def dashboard_metrics(db, plant, records, start_date, end_date):
     panel_done_assets = {
         r.asset_id for r in records
         if r.category == "Panel Cleaning"
-        and r.status == "Completed"
+        and maintenance_record_completed(r, "Panel Cleaning")
         and r.asset_id in expected_panels
     }
     grass_done_assets = {
         r.asset_id for r in records
         if r.category == "Grass Cutting"
-        and r.status == "Completed"
+        and maintenance_record_completed(r, "Grass Cutting")
         and r.asset_id in expected_zones
     }
     panel_done = min(len(panel_done_assets), panel_total)
@@ -1516,6 +1533,7 @@ def css():
         .sidebar-navigation-title{font-size:12px;color:var(--text);font-weight:700;margin:0 0 7px 0}
         /* Compact navigation rail mirrors the collapsible icon rail in the reference video. */
         section[data-testid="stSidebar"]:has(.sidebar-compact-mode){width:76px!important;min-width:76px!important;max-width:76px!important}
+        section[data-testid="stSidebar"]:not(:has(.sidebar-compact-mode)){width:260px!important;min-width:260px!important;max-width:260px!important}
         section[data-testid="stSidebar"]:has(.sidebar-compact-mode)>div{width:76px!important;min-width:76px!important}
         section[data-testid="stSidebar"]:has(.sidebar-compact-mode) [data-testid="stButton"]>button{justify-content:center!important;text-align:center!important;padding:7px 3px!important;min-height:42px!important}
         section[data-testid="stSidebar"]:has(.sidebar-compact-mode) [data-testid="stButton"]>button p{font-size:19px!important;text-align:center!important}
@@ -1524,6 +1542,10 @@ def css():
         section[data-testid="stSidebar"]:has(.sidebar-compact-mode) .sidebar-navigation-title,
         section[data-testid="stSidebar"]:has(.sidebar-compact-mode) [data-testid="stSelectbox"],
         section[data-testid="stSidebar"]:has(.sidebar-compact-mode) [data-testid="stCaptionContainer"]{display:none!important}
+        section[data-testid="stSidebar"]:has(.sidebar-compact-mode) [data-testid="stButton"]{display:block!important}
+        section[data-testid="stSidebar"]:has(.sidebar-compact-mode) [data-testid="stButton"]>button{min-width:58px!important;font-size:10px!important;white-space:normal!important;overflow-wrap:anywhere!important}
+        [data-testid="stSidebar"] [data-testid="stSelectbox"] div[role="option"]{white-space:normal!important;overflow-wrap:anywhere!important;line-height:1.25!important}
+        [data-testid="stSidebar"] [data-testid="stSelectbox"] [data-baseweb="select"]{min-height:42px!important}
 
         [data-testid="stSidebar"] .stButton{margin:0!important}
         [data-testid="stSidebar"] .stButton>button{border-radius:9px!important;min-height:38px!important;padding:7px 10px!important;text-align:left!important;justify-content:flex-start!important;font-size:13px!important;font-weight:500!important;box-shadow:none!important}
@@ -2163,10 +2185,23 @@ def top_nav(db, user):
         compact_sidebar = bool(st.session_state.get("sidebar_compact", False))
         if compact_sidebar:
             st.markdown('<div class="sidebar-compact-mode"></div>', unsafe_allow_html=True)
+            compact_codes = {"HS1": "H1", "HS2": "H2", "MDP": "MDP",
+                             "MTR": "MTR", "ORK": "ORK", "DPV": "DPV"}
+            for compact_plant in plants:
+                code = str(compact_plant.code or "").upper()
+                short_label = compact_codes.get(code, code[:4] or "SITE")
+                if st.button(short_label, key=f"compact_plant_{compact_plant.id}",
+                             help=display_plant_name(compact_plant),
+                             type="primary" if compact_plant.id == current_id else "secondary",
+                             use_container_width=True):
+                    st.session_state.selected_plant_id = compact_plant.id
+                    st.rerun()
         else:
             st.markdown('<div class="sidebar-brand">Solar Maintenance</div>', unsafe_allow_html=True)
             st.markdown(f'<div class="sidebar-sub">{user.full_name} • {user.role.title()}</div>', unsafe_allow_html=True)
-            selected_name = st.selectbox("Plant", list(plant_options.keys()), index=list(plant_options.keys()).index(current_name), key="top_plant")
+            selected_name = st.selectbox("Plant", list(plant_options.keys()),
+                                         index=list(plant_options.keys()).index(current_name),
+                                         key="top_plant")
             st.session_state.selected_plant_id = plant_options[selected_name]
             st.divider()
             st.caption("🟢 System Online")
@@ -2259,8 +2294,10 @@ def render_solar_layout(db, plant, task_date):
     assets = asset_list(plant, "Table")
     panel_records = status_map(db, plant.id, "Panel Cleaning", task_date)
     grass_records = status_map(db, plant.id, "Grass Cutting", task_date)
-    completed_panel = {a for a, r in panel_records.items() if r.status == "Completed"}
-    completed_grass = {a for a, r in grass_records.items() if r.status == "Completed"}
+    completed_panel = {a for a, r in panel_records.items()
+                               if maintenance_record_completed(r, "Panel Cleaning")}
+    completed_grass = {a for a, r in grass_records.items()
+                       if maintenance_record_completed(r, "Grass Cutting")}
 
     # Arrange up to 10 zones in a 3-column schematic. The fourth row leaves
     # enough bottom space for Zone 10 and the legend never covers a zone.
@@ -2473,7 +2510,7 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                     dtext.append(f"{asset} — Grass cutting: {'Completed' if done else 'Pending'}")
                 clean_fig.add_trace(go.Scatter(
                     x=dx, y=dy, mode="markers+text",
-                    marker=dict(size=19, color=["#16e879" if "Completed" in t else "#ff2638" for t in dtext],
+                    marker=dict(size=19, color=["#16e879" if "Completed" in t else "#42b883" for t in dtext],
                                 line=dict(color="#ffffff", width=2)),
                     text=[f"Z{i+1}" for i in range(len(dx))], textposition="middle center",
                     textfont=dict(size=9, color="#ffffff"), hovertext=dtext, hoverinfo="text",
@@ -2533,26 +2570,43 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                         x0 = left + trace_index * bank_width
                         x1 = x0 + bank_width
                         record = panel_records.get(asset)
-                        done = bool(record and record.status == "Completed")
+                        done = bool(record and maintenance_record_completed(record, "Panel Cleaning"))
                         clean_fig.add_shape(
                             type="rect",
                             x0=x0 * img_width, x1=x1 * img_width,
                             y0=(1 - bottom) * img_height,
                             y1=(1 - top) * img_height,
-                            line=dict(color=("rgba(0,75,45,0.98)" if done else "rgba(115,12,22,0.98)"), width=1.35),
-                            fillcolor=("rgba(0,190,105,0.78)" if done
-                                       else "rgba(239,45,58,0.48)"),
+                            line=dict(color=[
+                                "#16a66a", "#20a879", "#28b58b", "#319b75", "#49ad82",
+                                "#5abf91", "#188f67", "#2c9d70", "#42ad7c", "#5abd8b",
+                                "#16865e", "#27966b", "#3aa77a", "#4bb888", "#63c995",
+                                "#087f59", "#22966d"
+                            ][region_index], width=1.25),
+                            # Green-only status overlay; the source image already marks zones.
+                            fillcolor=("rgba(0,190,105,0.62)" if done
+                                       else "rgba(22,166,106,0.20)"),
                             layer="above",
                         )
-                        clean_fig.add_trace(go.Scatter(
-                            x=[((x0 + x1) / 2) * img_width],
-                            y=[(1 - (top + bottom) / 2) * img_height],
-                            mode="markers",
-                            marker=dict(size=1, opacity=0),
-                            hovertext=[f"{asset} — Panel cleaning: {'Completed' if done else 'Pending'}"],
-                            hoverinfo="text",
-                            showlegend=False,
-                        ))
+                # One combined hover trace replaces hundreds of separate traces.
+                hover_x, hover_y, hover_text = [], [], []
+                table_cursor = 0
+                for region_index, (left, top, right, bottom) in enumerate(dpv_array_regions):
+                    bank_assets = table_assets[table_cursor:table_cursor + trace_counts[region_index]]
+                    table_cursor += trace_counts[region_index]
+                    bank_width = (right - left) / max(1, len(bank_assets))
+                    for trace_index, asset in enumerate(bank_assets):
+                        x0 = left + trace_index * bank_width
+                        x1 = x0 + bank_width
+                        record = panel_records.get(asset)
+                        done = bool(record and maintenance_record_completed(record, "Panel Cleaning"))
+                        hover_x.append(((x0 + x1) / 2) * img_width)
+                        hover_y.append((1 - (top + bottom) / 2) * img_height)
+                        hover_text.append(f"{asset} — Panel cleaning: {'Completed' if done else 'Pending'}")
+                clean_fig.add_trace(go.Scatter(
+                    x=hover_x, y=hover_y, mode="markers",
+                    marker=dict(size=6, color="rgba(0,0,0,0.01)"),
+                    hovertext=hover_text, hoverinfo="text", showlegend=False,
+                ))
         if ork_grass_reference:
             # Show a large, high-contrast status dot in each of ORK's 10 zones.
             # Positions follow the visible zone layout on the supplied aerial image.
@@ -2582,7 +2636,7 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                 done = bool(rec and rec.status == "Completed")
                 dot_x.append(cx * img_width)
                 dot_y.append((1 - cy) * img_height)
-                dot_colors.append("#00e676" if done else "#ff2638")
+                dot_colors.append("#00e676" if done else "#42b883")
                 dot_text.append(f"{zone_name} — Grass cutting: {'Completed' if done else 'Pending'}")
             clean_fig.add_trace(go.Scatter(
                 x=dot_x, y=dot_y, mode="markers+text",
@@ -2608,10 +2662,12 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
 
     assets = asset_list(plant, "Table")
     panel_records = merged_map_records(panel_category, "Weeding Panel Cleaning", "Table")
-    completed = {a for a, r in panel_records.items() if r.status == "Completed"}
+    completed = {a for a, r in panel_records.items()
+                 if maintenance_record_completed(r, "Panel Cleaning")}
     grass_records = merged_map_records(grass_category, "Weeding Grass Cutting", "Zone")
     zone_assets = asset_list(plant, "Zone")
-    completed_grass = {a for a, r in grass_records.items() if r.status == "Completed"}
+    completed_grass = {a for a, r in grass_records.items()
+                               if maintenance_record_completed(r, "Grass Cutting")}
     # HRN 1 zones are green only when every assigned table is complete.
     plant_identity_for_grass = f"{getattr(plant, 'code', '')} {getattr(plant, 'name', '')}".upper().replace(" ", "")
     if "HS1" in plant_identity_for_grass or "HRN1" in plant_identity_for_grass:
@@ -3435,7 +3491,7 @@ def maintenance_cycle_summary(db, plant, start_date, end_date, category):
     for row in rows:
         day_assets = completed_by_date.setdefault(row.task_date, set())
         row_asset = asset_key(row.asset_id)
-        if is_completed(row.status) and row_asset in valid_assets:
+        if maintenance_record_completed(row, category) and row_asset in valid_assets:
             day_assets.add(row_asset)
 
         details = parse_details(row)
