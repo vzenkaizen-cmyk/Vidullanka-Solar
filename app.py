@@ -3,7 +3,7 @@ import os
 import re   
 import io 
 import json 
-import base64 
+import base64
 import uuid   
 import hashlib
 import hmac
@@ -54,7 +54,7 @@ APP_TITLE = "Solar Operation and Maintenance Platform"
 DEFAULT_DB = "sqlite:///solar_maintenance.db"
 
 # Verified solar-table register supplied for each active plant.
-PLANT_TABLE_COUNTS = {"HS1": 80, "ORK": 51, "HS2": 70, "MDP": 220, "MTR": 110, "DPV": 366}
+PLANT_TABLE_COUNTS = {"HS1": 80, "HRN1": 80, "HRN": 80, "HRN 1": 80, "ORK": 51, "HS2": 70, "MDP": 220, "MTR": 110, "DPV": 366}
 
 # Management target times used on the compact Overview cards.
 # These are deliberately kept in one place so management can change them later.
@@ -1377,17 +1377,32 @@ def filtered_records(db, plant_id, start_date, end_date, worker_id=None, categor
 
 
 def dashboard_metrics(db, plant, records, start_date, end_date):
-    panel_total = plant.table_count
+    plant_identity = f"{plant.code} {plant.name}".upper().replace(" ", "")
+    is_hrn1 = "HS1" in plant_identity or "HRN1" in plant_identity
+    panel_total = 80 if is_hrn1 else plant.table_count
     grass_total = plant.zone_count
+    expected_panels = (
+        {f"T-{i:02d}" for i in range(1, 81)}
+        if is_hrn1 else set(asset_list(plant, "Table"))
+    )
+    expected_zones = set(asset_list(plant, "Zone"))
 
-    panel_done = sum(
-        1 for r in records
-        if r.category == "Panel Cleaning" and r.status == "Completed"
-    )
-    grass_done = sum(
-        1 for r in records
-        if r.category == "Grass Cutting" and r.status == "Completed"
-    )
+    # Count distinct configured assets, never activity rows. Re-cleaning the
+    # same table on multiple dates must not produce values above the site total.
+    panel_done_assets = {
+        r.asset_id for r in records
+        if r.category == "Panel Cleaning"
+        and r.status == "Completed"
+        and r.asset_id in expected_panels
+    }
+    grass_done_assets = {
+        r.asset_id for r in records
+        if r.category == "Grass Cutting"
+        and r.status == "Completed"
+        and r.asset_id in expected_zones
+    }
+    panel_done = min(len(panel_done_assets), panel_total)
+    grass_done = min(len(grass_done_assets), grass_total)
 
     inspection_records = [
         r for r in records if r.category in PROCESS_CATEGORIES
@@ -3291,44 +3306,41 @@ def _add_months_to_date(value, months):
 def maintenance_cycle_plan(start_date, end_date, category, anchor_date=None):
     """Return rolling maintenance-cycle windows beginning at the first record.
 
-    The windows are not aligned to January/April/July/October. A cycle is
-    completed only when every required asset has a Completed record since the
-    previous completed cycle. Work can therefore be combined across irregular
-    dates and across calendar-year boundaries.
+    The windows are anchored to the first completed maintenance record.
+    Panel Cleaning uses six-month windows and Grass Cutting uses three-month
+    windows. Irregularly dated work can be combined within its window, but
+    completion does not carry over into the next window.
     """
     if category not in ("Panel Cleaning", "Grass Cutting") or start_date > end_date:
         return []
 
-    months_per_cycle = 6 if category == "Panel Cleaning" else 4
+    months_per_cycle = 6 if category == "Panel Cleaning" else 3
     anchor = anchor_date or start_date
     windows = []
+    cycle_index = 0
     period_start = anchor
     while period_start <= end_date:
-        next_start = _add_months_to_date(period_start, months_per_cycle)
+        next_start = _add_months_to_date(anchor, (cycle_index + 1) * months_per_cycle)
         window_end = min(next_start - timedelta(days=1), end_date)
         if period_start <= window_end:
             windows.append((period_start, window_end))
+        cycle_index += 1
         period_start = next_start
     return windows
 
 
 def maintenance_cycle_summary(db, plant, start_date, end_date, category):
-    """Count rolling, asset-complete cycles from the first recorded activity.
+    """Count completed maintenance cycles inside date windows anchored to first work.
 
-    Panel Cleaning: all configured tables must each have a Completed record
-    since the previous completed panel-cleaning cycle (nominal target: 6 months).
-    Grass Cutting: all configured zones must each have a Completed record since
-    the previous completed grass-cutting cycle (nominal target: 4 months).
+    Panel Cleaning: every configured solar table must be cleaned within each
+    six-month window. Grass Cutting: every configured zone must be completed
+    within each three-month window. Each window starts from the first recorded
+    completed maintenance date, not from a calendar quarter or year.
 
-    Records saved on different days/months are accumulated. The cycle resets
-    only after every required asset has been completed. Calendar boundaries and
-    missing activity months do not reset or invalidate the accumulated work.
+    Work may be recorded on any dates inside a window. It is not carried into
+    the next window, and duplicate records for one asset count only once.
     """
     if category not in ("Panel Cleaning", "Grass Cutting") or start_date > end_date:
-        return 0, 0
-
-    range_start = max(start_date, date(2023, 1, 1))
-    if range_start > end_date:
         return 0, 0
 
     is_panel = category == "Panel Cleaning"
@@ -3340,15 +3352,20 @@ def maintenance_cycle_summary(db, plant, start_date, end_date, category):
     plant_identity = (
         f"{getattr(plant, 'code', '')} {getattr(plant, 'name', '')}"
     ).upper().replace(" ", "")
-    is_hsn1 = "HS1" in plant_identity or "HRN1" in plant_identity
+    is_hrn1 = "HS1" in plant_identity or "HRN1" in plant_identity
 
     if is_panel:
-        expected_assets = asset_list(plant, "Table")
+        expected_assets = (
+            [f"T-{i:02d}" for i in range(1, 81)]
+            if is_hrn1 else asset_list(plant, "Table")
+        )
         zone_trace_map = {}
+        months_per_cycle = 6
     else:
         expected_assets = asset_list(plant, "Zone")
         zone_trace_map = {}
-        if is_hsn1:
+        months_per_cycle = 3
+        if is_hrn1:
             trace_counts = [13, 12, 7, 7, 7, 7, 7, 7, 7, 6]
             cursor = 1
             for zone_index, trace_count in enumerate(trace_counts, start=1):
@@ -3389,6 +3406,9 @@ def maintenance_cycle_summary(db, plant, start_date, end_date, category):
         )
 
     required = {_asset_key(asset) for asset in expected_assets}
+    valid_assets = set(required)
+    for traces in zone_trace_map.values():
+        valid_assets.update(_asset_key(trace) for trace in traces)
     if not required:
         return 0, 0
 
@@ -3397,69 +3417,74 @@ def maintenance_cycle_summary(db, plant, start_date, end_date, category):
         .filter(
             MaintenanceRecord.plant_id == plant.id,
             MaintenanceRecord.category.in_(categories),
-            MaintenanceRecord.task_date >= range_start,
+            MaintenanceRecord.task_date >= date(2023, 1, 1),
             MaintenanceRecord.task_date <= end_date,
         )
         .order_by(MaintenanceRecord.task_date.asc(), MaintenanceRecord.id.asc())
         .all()
     )
-    # Group all same-day entries before checking completion. A day can complete
-    # at most one cycle; duplicate saves for an asset do not count twice.
-    records_by_date = {}
+
+    # Convert each saved record into the assets actually completed on that date.
+    completed_by_date = {}
     for row in rows:
-        if row.task_date not in records_by_date:
-            records_by_date[row.task_date] = []
-        records_by_date[row.task_date].append(row)
+        day_assets = completed_by_date.setdefault(row.task_date, set())
+        row_asset = _asset_key(row.asset_id)
+        if _is_completed(row.status) and row_asset in valid_assets:
+            day_assets.add(row_asset)
 
+        details = parse_details(row)
+        table_checks = details.get("table_checks", {}) if isinstance(details, dict) else {}
+        if isinstance(table_checks, dict):
+            for table_id, check_value in table_checks.items():
+                table_asset = _asset_key(table_id)
+                if _is_completed(check_value) and table_asset in valid_assets:
+                    day_assets.add(table_asset)
+
+    # The first real completed activity anchors this plant/category's cycle
+    # schedule. Pending-only records do not start the cycle clock.
+    activity_dates = [
+        record_date for record_date, assets in completed_by_date.items()
+        if assets
+    ]
+    if not activity_dates:
+        return 0, 0
+    anchor_date = min(activity_dates)
+
+    cycle_windows = maintenance_cycle_plan(
+        anchor_date, end_date, category, anchor_date=anchor_date
+    )
     completed_cycles = 0
-    accumulated = set()
-    for record_date in sorted(records_by_date):
-        day_assets = set()
-        for row in records_by_date[record_date]:
-            if _is_completed(row.status):
-                day_assets.add(_asset_key(row.asset_id))
-            details = parse_details(row)
-            table_checks = details.get("table_checks", {}) if isinstance(details, dict) else {}
-            if isinstance(table_checks, dict):
-                for table_id, check_value in table_checks.items():
-                    if _is_completed(check_value):
-                        day_assets.add(_asset_key(table_id))
 
-        accumulated.update(day_assets)
+    for window_start, window_end in cycle_windows:
+        window_assets = set()
+        window_tables = set()
+        for record_date, assets in completed_by_date.items():
+            if window_start <= record_date <= window_end:
+                window_assets.update(assets)
+                window_tables.update(
+                    asset for asset in assets if asset.startswith("T-")
+                )
 
         if is_panel:
-            cycle_complete = required.issubset(accumulated)
+            cycle_complete = required.issubset(window_assets)
         else:
-            # Direct zone records are preferred. For legacy HRN 1 records saved
-            # against individual tables, a zone is complete once all its mapped
-            # tables have been completed during the current rolling cycle.
             completed_zones = {
-                asset for asset in accumulated if asset.startswith("Z-")
+                asset for asset in window_assets if asset.startswith("Z-")
             }
-            if is_hsn1:
+            # HRN 1 also has historical table-level grass-cutting records.
+            # A zone is complete only when every table assigned to it has a
+            # completed record within this same three-month cycle window.
+            if is_hrn1:
                 for zone, traces in zone_trace_map.items():
-                    if {_asset_key(trace) for trace in traces}.issubset(accumulated):
+                    required_traces = {_asset_key(trace) for trace in traces}
+                    if required_traces.issubset(window_tables):
                         completed_zones.add(_asset_key(zone))
             cycle_complete = required.issubset(completed_zones)
 
         if cycle_complete:
             completed_cycles += 1
-            accumulated.clear()
 
-    # Calculate the expected cycle denominator from the selected reporting
-    # date range, not from each plant's first saved maintenance record.
-    # This keeps the denominator identical across all plants for the same range.
-    months_elapsed = (
-        (end_date.year - range_start.year) * 12
-        + end_date.month - range_start.month
-        + (end_date.day - range_start.day) / 30.4375
-    )
-    months_per_cycle = 6 if is_panel else 4
-    total_cycles = max(
-        1,
-        int(__import__("math").ceil(max(0, months_elapsed) / months_per_cycle))
-    )
-    return completed_cycles, total_cycles
+    return completed_cycles, len(cycle_windows)
 
 
 def maintenance_cycle_window_to_date(db, plant, task_date, category):
@@ -3858,11 +3883,23 @@ def overview_page(db, user, plant):
         current = grass_records.get(asset)
         if current is None or (rec.task_date, rec.id) > (current.task_date, current.id):
             grass_records[asset] = rec
-    panel_total = plant.table_count
-    grass_total = plant.zone_count
-    panel_done = sum(1 for r in panel_records.values() if r.status == "Completed")
-    grass_done = sum(1 for r in grass_records.values() if r.status == "Completed")
     plant_identity = f"{plant.code} {plant.name}".upper().replace(" ", "")
+    panel_total = 80 if ("HS1" in plant_identity or "HRN1" in plant_identity) else plant.table_count
+    grass_total = plant.zone_count
+    expected_panel_assets = (
+        {f"T-{i:02d}" for i in range(1, 81)}
+        if ("HS1" in plant_identity or "HRN1" in plant_identity)
+        else set(asset_list(plant, "Table"))
+    )
+    expected_zone_assets = set(asset_list(plant, "Zone"))
+    panel_done = sum(
+        1 for asset in expected_panel_assets
+        if asset in panel_records and panel_records[asset].status == "Completed"
+    )
+    grass_done = sum(
+        1 for asset in expected_zone_assets
+        if asset in grass_records and grass_records[asset].status == "Completed"
+    )
     if "HS1" in plant_identity or "HRN1" in plant_identity:
         zone_trace_counts = [13, 12, 7, 7, 7, 7, 7, 7, 7, 6]
         zone_trace_map = {}
@@ -4980,7 +5017,8 @@ def _render_inspection_category(db, user, plant, category):
                     if row_start + row_size < len(group_items):
                         st.markdown('<div class="inspection-item-divider"></div>', unsafe_allow_html=True)
             else:
-                st.caption("Each checklist item is checked asset-by-asset. ○ = Not recorded, ✓ = OK, ✗ = Not OK.")
+                if category != "Panel Inspection":
+                    st.caption("Each checklist item is checked asset-by-asset. ○ = Not recorded, ✓ = OK, ✗ = Not OK.")
                 grid_cols = 5
                 for item in group_items:
                     item_index = item_number_map[item] - 1
@@ -6475,19 +6513,26 @@ def reports_page(db,user,plant):
         if current is None or (rec.task_date, rec.id) > (current.task_date, current.id):
             grass_period_records[asset] = rec
 
-    panel_total = plant.table_count
-    grass_total = plant.zone_count
-    panel_done = sum(
-        1 for rec in panel_period_records.values() if rec.status == "Completed"
-    )
-    grass_done = sum(
-        1 for rec in grass_period_records.values() if rec.status == "Completed"
-    )
-
     # HRN 1 always has 80 tables, even if an older database row says 79.
     plant_identity = f"{plant.code} {plant.name}".upper().replace(" ", "")
-    if "HS1" in plant_identity or "HRN1" in plant_identity:
-        panel_total = 80
+    panel_total = 80 if ("HS1" in plant_identity or "HRN1" in plant_identity) else plant.table_count
+    grass_total = plant.zone_count
+    expected_panel_assets = (
+        {f"T-{i:02d}" for i in range(1, 81)}
+        if ("HS1" in plant_identity or "HRN1" in plant_identity)
+        else set(asset_list(plant, "Table"))
+    )
+    expected_zone_assets = set(asset_list(plant, "Zone"))
+    panel_done = sum(
+        1 for asset in expected_panel_assets
+        if asset in panel_period_records and panel_period_records[asset].status == "Completed"
+    )
+    grass_done = sum(
+        1 for asset in expected_zone_assets
+        if asset in grass_period_records and grass_period_records[asset].status == "Completed"
+    )
+    panel_done = min(panel_done, panel_total)
+    grass_done = min(grass_done, grass_total)
 
     pc = round(panel_done / panel_total * 100, 1) if panel_total else 0
     gc = round(grass_done / grass_total * 100, 1) if grass_total else 0
