@@ -1,7 +1,7 @@
- 
+
 import os   
 import re   
-import io   
+import io  
 import json  
 import base64
 import uuid   
@@ -2604,10 +2604,7 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                             x0=x0 * img_width, x1=x1 * img_width,
                             y0=(1 - bottom) * img_height,
                             y1=(1 - top) * img_height,
-                            line=dict(
-                                color="#16a66a" if done else "#e5484d",
-                                width=0.8,
-                            ),
+                            line=dict(width=0),
                             # Green means completed; red means not completed.
                             fillcolor=("rgba(22,166,106,0.68)" if done
                                        else "rgba(229,72,77,0.62)"),
@@ -3034,7 +3031,7 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                     hover_text = f"{asset}<br>Panel cleaning: {'Completed' if is_done else 'Pending'}"
                     fig.add_trace(go.Scatter(x=[x for x, y in polygon], y=[img_height-y for x, y in polygon],
                         mode="lines", fill="toself", fillcolor=fill_color,
-                        line=dict(color="#ff4e59" if map_mode in ("both", "panel") else "#062337", width=1),
+                        line=dict(width=0),
                         hoverinfo="text", text=[hover_text] * len(polygon), showlegend=False))
             continue
         # A small gap between strips keeps the satellite roads and row gaps visible.
@@ -3083,7 +3080,7 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                 y=[img_height - y * scale_y for x, y in polygon],
                 mode="lines", fill="toself",
                 fillcolor=fill_color,
-                line=dict(color="#062337", width=1),
+                line=dict(width=0),
                 hoverinfo="text",
                 text=[hover_text] * len(polygon),
                 showlegend=False,
@@ -3956,11 +3953,7 @@ def overview_page(db, user, plant):
 
     records = filtered_records(db, plant.id, start_date, end_date, None, "All")
     metrics = dashboard_metrics(db, plant, records, start_date, end_date)
-    # Cycle totals use the full historical period through today, independent
-    # of the optional dashboard activity filter selected above.
-    cycle_start_date = date(2023, 1, 1)
-    cycle_end_date = today
-
+    # Cycle targets and completed cycles follow the exact date range selected above.
     # Use each asset's latest saved record within the selected month, not only
     # a record saved on the month's final day.
     panel_records = status_map_for_period(db, plant.id, "Panel Cleaning", start_date, end_date)
@@ -4024,7 +4017,7 @@ def overview_page(db, user, plant):
 
     with panel_col:
         panel_cycles_done, panel_cycles_total = maintenance_cycle_summary(
-            db, plant, cycle_start_date, cycle_end_date, "Panel Cleaning"
+            db, plant, start_date, end_date, "Panel Cleaning"
         )
         _render_overview_card(
             "Panel Cleaning", "", metrics["panel_pct"], metrics["panel_done"], metrics["panel_total"],
@@ -4035,7 +4028,7 @@ def overview_page(db, user, plant):
 
     with grass_col:
         grass_cycles_done, grass_cycles_total = maintenance_cycle_summary(
-            db, plant, cycle_start_date, cycle_end_date, "Grass Cutting"
+            db, plant, start_date, end_date, "Grass Cutting"
         )
         _render_overview_card(
             "Grass Cutting", "", metrics["grass_pct"], metrics["grass_done"], metrics["grass_total"],
@@ -4215,8 +4208,10 @@ def panel_cleaning_page(db, user, plant):
     st.markdown("## Panel Cleaning")
 
     task_date = _period_picker(plant, "Panel Cleaning")
+    panel_period_start = date.fromisoformat(st.session_state[f"_period_start_{plant.id}"])
+    panel_period_end = date.fromisoformat(st.session_state[f"_period_end_{plant.id}"])
     panel_cycles_done, panel_cycles_total = maintenance_cycle_summary(
-        db, plant, date(2023, 1, 1), task_date, "Panel Cleaning"
+        db, plant, panel_period_start, panel_period_end, "Panel Cleaning"
     )
     st.markdown(
         f'<div class="overview-work-card" style="min-height:0;padding:10px 14px;margin:0 0 10px 0;">'
@@ -4442,8 +4437,10 @@ def grass_cutting_page(db, user, plant):
     st.markdown("## 🌿 Grass Cutting")
 
     task_date = _period_picker(plant, "Grass Cutting")
+    grass_period_start = date.fromisoformat(st.session_state[f"_period_start_{plant.id}"])
+    grass_period_end = date.fromisoformat(st.session_state[f"_period_end_{plant.id}"])
     grass_cycles_done, grass_cycles_total = maintenance_cycle_summary(
-        db, plant, date(2023, 1, 1), task_date, "Grass Cutting"
+        db, plant, grass_period_start, grass_period_end, "Grass Cutting"
     )
     st.markdown(
         f'<div class="overview-work-card" style="min-height:0;padding:10px 14px;margin:0 0 10px 0;">'
