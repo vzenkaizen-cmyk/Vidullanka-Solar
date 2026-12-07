@@ -1515,8 +1515,8 @@ def css():
         [data-testid="stSidebarCollapseButton"],button[data-testid="stSidebarCollapseButton"]{display:none!important;}
         .sidebar-navigation-title{font-size:12px;color:var(--text);font-weight:700;margin:0 0 7px 0}
         /* Compact navigation rail mirrors the collapsible icon rail in the reference video. */
-        section[data-testid="stSidebar"]:has(.sidebar-compact-mode){width:60px!important;min-width:60px!important;max-width:60px!important}
-        section[data-testid="stSidebar"]:has(.sidebar-compact-mode)>div{width:60px!important;min-width:60px!important}
+        section[data-testid="stSidebar"]:has(.sidebar-compact-mode){width:76px!important;min-width:76px!important;max-width:76px!important}
+        section[data-testid="stSidebar"]:has(.sidebar-compact-mode)>div{width:76px!important;min-width:76px!important}
         section[data-testid="stSidebar"]:has(.sidebar-compact-mode) [data-testid="stButton"]>button{justify-content:center!important;text-align:center!important;padding:7px 3px!important;min-height:42px!important}
         section[data-testid="stSidebar"]:has(.sidebar-compact-mode) [data-testid="stButton"]>button p{font-size:19px!important;text-align:center!important}
         section[data-testid="stSidebar"]:has(.sidebar-compact-mode) .sidebar-brand,
@@ -2528,33 +2528,25 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                     table_cursor += trace_counts[region_index]
                     if not bank_assets:
                         continue
-                    # Each registered solar table is one horizontal row in
-                    # the satellite photograph. Draw one narrow status strip
-                    # per table (366 strips total), spanning only its own bank.
-                    # No zone borders, zone labels, or zone markers are added
-                    # to this panel-cleaning view.
-                    table_height = (bottom - top) / len(bank_assets)
+                    bank_width = (right - left) / len(bank_assets)
                     for trace_index, asset in enumerate(bank_assets):
-                        table_top = top + trace_index * table_height
-                        table_bottom = table_top + table_height
+                        x0 = left + trace_index * bank_width
+                        x1 = x0 + bank_width
                         record = panel_records.get(asset)
-                        done = bool(record and str(record.status or "").strip().lower() == "completed")
+                        done = bool(record and record.status == "Completed")
                         clean_fig.add_shape(
                             type="rect",
-                            x0=left * img_width, x1=right * img_width,
-                            y0=(1 - table_bottom) * img_height,
-                            y1=(1 - table_top) * img_height,
-                            line=dict(
-                                color=("rgba(0,75,45,0.98)" if done else "rgba(115,12,22,0.98)"),
-                                width=0.65,
-                            ),
-                            fillcolor=("rgba(0,190,105,0.82)" if done
-                                       else "rgba(239,45,58,0.58)"),
+                            x0=x0 * img_width, x1=x1 * img_width,
+                            y0=(1 - bottom) * img_height,
+                            y1=(1 - top) * img_height,
+                            line=dict(color=("rgba(0,75,45,0.98)" if done else "rgba(115,12,22,0.98)"), width=1.35),
+                            fillcolor=("rgba(0,190,105,0.78)" if done
+                                       else "rgba(239,45,58,0.48)"),
                             layer="above",
                         )
                         clean_fig.add_trace(go.Scatter(
-                            x=[((left + right) / 2) * img_width],
-                            y=[(1 - (table_top + table_bottom) / 2) * img_height],
+                            x=[((x0 + x1) / 2) * img_width],
+                            y=[(1 - (top + bottom) / 2) * img_height],
                             mode="markers",
                             marker=dict(size=1, opacity=0),
                             hovertext=[f"{asset} — Panel cleaning: {'Completed' if done else 'Pending'}"],
@@ -3402,24 +3394,13 @@ def maintenance_cycle_summary(db, plant, start_date, end_date, category):
         return re.sub(r"\s+", "", value)
 
     def is_completed(value):
-        # Activity-log checkboxes may be stored as booleans, strings, or
-        # display labels. Normalize them without treating Pending/Failed/RED
-        # values as completed.
-        if value is True:
-            return True
-        if value is False or value is None:
-            return False
-        if isinstance(value, dict):
-            value = value.get("status", value.get("value", value.get("completed", "")))
-            if value is True:
-                return True
         normalized = str(value or "").strip().lower()
         if not normalized or any(flag in normalized for flag in (
-            "not completed", "not-completed", "pending", "failed", "not ok", "red", "false"
+            "not completed", "not-completed", "pending", "failed", "not ok", "red"
         )):
             return False
         return (
-            normalized in {"true", "1", "yes", "y", "completed", "complete", "done", "green", "ok", "✓"}
+            normalized in {"true", "1", "yes", "y", "completed", "complete", "done", "green", "ok"}
             or normalized.startswith("completed ")
             or normalized.startswith("complete ")
             or normalized.startswith("done ")
@@ -3438,29 +3419,10 @@ def maintenance_cycle_summary(db, plant, start_date, end_date, category):
     if not cycle_windows:
         return 0, 0
 
-    # Include historical duplicate plant rows that represent the same site.
-    # Some older deployments saved activity against a legacy plant ID even
-    # after the selector was consolidated to the current plant record.
-    plant_code = str(getattr(plant, "code", "") or "").strip().upper()
-    site_aliases = {
-        "HS1": {"HS1", "HRN", "HRN1"},
-        "HRN": {"HS1", "HRN", "HRN1"},
-        "HS2": {"HS2", "HRN2"},
-        "MTR": {"MTR", "MTR-I", "MTR-II"},
-    }.get(plant_code, {plant_code})
-    site_plant_ids = {plant.id}
-    for candidate in db.query(Plant).all():
-        candidate_code = str(candidate.code or "").strip().upper()
-        candidate_name = str(candidate.name or "").upper().replace(" ", "")
-        if candidate_code in site_aliases or any(
-            alias.replace("-", "") in candidate_name for alias in site_aliases if alias
-        ):
-            site_plant_ids.add(candidate.id)
-
     rows = (
         db.query(MaintenanceRecord)
         .filter(
-            MaintenanceRecord.plant_id.in_(sorted(site_plant_ids)),
+            MaintenanceRecord.plant_id == plant.id,
             MaintenanceRecord.category.in_(categories),
             MaintenanceRecord.task_date >= start_date,
             MaintenanceRecord.task_date <= end_date,
@@ -3885,11 +3847,10 @@ def overview_page(db, user, plant):
 
     records = filtered_records(db, plant.id, start_date, end_date, None, "All")
     metrics = dashboard_metrics(db, plant, records, start_date, end_date)
-    # Cycle totals must use exactly the date range selected on Overview.
-    # This keeps the displayed denominator and completed cycles consistent
-    # with the reporting period and the activity log records being reviewed.
-    cycle_start_date = start_date
-    cycle_end_date = end_date
+    # Cycle totals use the full historical period through today, independent
+    # of the optional dashboard activity filter selected above.
+    cycle_start_date = date(2023, 1, 1)
+    cycle_end_date = today
 
     # Use each asset's latest saved record within the selected month, not only
     # a record saved on the month's final day.
@@ -5351,9 +5312,8 @@ def loss_repair_page(db, user, plant):
         .order_by(RepairItem.created_at.desc(), RepairItem.id.desc())
         .all()
     )
-    completed_items = [item for item in all_repairs if str(item.status or "").strip().lower() == "completed"]
-    open_items = [item for item in all_repairs if str(item.status or "").strip().lower() == "open"]
-    in_progress_items = [item for item in all_repairs if str(item.status or "").strip().lower() == "in progress"]
+    completed_items = [item for item in all_repairs if item.status == "Completed"]
+    open_items = [item for item in all_repairs if item.status != "Completed"]
     total_database_repairs = db.query(RepairItem).count()
 
     completed_tab, create_tab, open_tab = st.tabs([
@@ -5483,33 +5443,12 @@ def loss_repair_page(db, user, plant):
                 "to this plant. Check the repair_items.plant_id mapping and confirm "
                 "that the deployed DATABASE_URL points to the same Neon branch as the records."
             )
-
-        open_status_tab, progress_status_tab, all_status_tab = st.tabs([
-            "Open", "In Progress", "All Repair Items"
-        ])
-        with open_status_tab:
-            st.caption(f"{len(open_items)} open repair item(s)")
-            if not open_items:
-                st.success("No open repair items found for this plant.")
-            else:
-                for item in open_items:
-                    render_repair_details(item, allow_update=True)
-
-        with progress_status_tab:
-            st.caption(f"{len(in_progress_items)} in-progress repair item(s)")
-            if not in_progress_items:
-                st.info("No repair items are currently in progress for this plant.")
-            else:
-                for item in in_progress_items:
-                    render_repair_details(item, allow_update=True)
-
-        with all_status_tab:
-            st.caption(f"{len(all_repairs)} repair item(s) across all statuses")
-            if not all_repairs:
-                st.info("No repair items have been recorded for this plant.")
-            else:
-                for item in all_repairs:
-                    render_repair_details(item, allow_update=True)
+        st.caption(f"{len(open_items)} open / in-progress repair item(s)")
+        if not open_items:
+            st.success("No open repair items found for this plant.")
+        else:
+            for item in open_items:
+                render_repair_details(item, allow_update=True)
 
 
 # ============================================================
