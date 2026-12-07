@@ -523,7 +523,7 @@ PROCESS_CATEGORIES = {
             "Auto Transformer Functionality",
             "Multi-Function Meter Readings ",
             "Fans / Ventilation Duct Is Clean",
-            "Thermo Works",
+            "Thermostat works",
             "Enclosure ",
             "Surge Protection Active",
             "Fuse - All Works",
@@ -1497,6 +1497,7 @@ def css():
         .overview-work-card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:14px;min-height:145px;box-shadow:var(--shadow);margin-bottom:8px}.overview-work-title{font-size:17px;font-weight:800;color:var(--text)}.overview-work-percent{font-size:31px;font-weight:900;color:var(--green);line-height:1.05;margin-top:10px}.overview-work-target{font-size:11px;color:var(--muted);margin-top:8px}.overview-inverter-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;max-height:250px;overflow:auto;padding:2px 3px 4px 2px;box-sizing:border-box;width:100%;min-width:0}.overview-inverter{background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:7px 8px;font-size:10px;line-height:1.25;min-width:0;width:100%;box-sizing:border-box;overflow:hidden;overflow-wrap:anywhere;word-break:normal}.overview-inverter b{white-space:nowrap}.overview-inverter-grid .good{color:var(--green)}.overview-inverter-grid .bad{color:var(--red)}
         .plant-detail-card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:14px;min-height:105px;margin-bottom:12px;box-shadow:var(--shadow);box-sizing:border-box;overflow:hidden}.plant-detail-label{color:var(--muted);font-size:12px;margin-bottom:7px}.plant-detail-value{color:var(--text);font-size:19px;font-weight:800;line-height:1.2;overflow-wrap:anywhere;word-break:break-word}.plant-detail-hint{color:var(--muted);font-size:10px;margin-top:6px}.staff-summary-card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px;min-height:122px;box-shadow:var(--shadow);box-sizing:border-box;overflow:hidden}.staff-summary-label{color:var(--muted);font-size:12px;margin-bottom:10px}.staff-summary-value{color:var(--text);font-size:29px;font-weight:800;line-height:1.15;overflow-wrap:anywhere;word-break:break-word;white-space:normal}.staff-summary-text{font-size:22px}
         /* Sidebar navigation: button-based navigation, no radio circles. */
+        [data-testid="stSidebarCollapseButton"],button[data-testid="stSidebarCollapseButton"]{display:none!important;}
         .sidebar-navigation-title{font-size:12px;color:var(--text);font-weight:700;margin:0 0 7px 0}
         /* Compact navigation rail mirrors the collapsible icon rail in the reference video. */
         section[data-testid="stSidebar"]:has(.sidebar-compact-mode){width:76px!important;min-width:76px!important;max-width:76px!important}
@@ -2519,9 +2520,9 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                             x0=x0 * img_width, x1=x1 * img_width,
                             y0=(1 - bottom) * img_height,
                             y1=(1 - top) * img_height,
-                            line=dict(color="rgba(255,255,255,0.88)", width=1),
-                            fillcolor=("rgba(0,190,105,0.62)" if done
-                                       else "rgba(239,45,58,0.28)"),
+                            line=dict(color=("rgba(0,75,45,0.98)" if done else "rgba(115,12,22,0.98)"), width=1.35),
+                            fillcolor=("rgba(0,190,105,0.78)" if done
+                                       else "rgba(239,45,58,0.48)"),
                             layer="above",
                         )
                         clean_fig.add_trace(go.Scatter(
@@ -3836,6 +3837,10 @@ def overview_page(db, user, plant):
 
     records = filtered_records(db, plant.id, start_date, end_date, None, "All")
     metrics = dashboard_metrics(db, plant, records, start_date, end_date)
+    # Cycle totals use the full historical period through today, independent
+    # of the optional dashboard activity filter selected above.
+    cycle_start_date = date(2023, 1, 1)
+    cycle_end_date = today
 
     # Use each asset's latest saved record within the selected month, not only
     # a record saved on the month's final day.
@@ -3888,25 +3893,25 @@ def overview_page(db, user, plant):
 
     with panel_col:
         panel_cycles_done, panel_cycles_total = maintenance_cycle_summary(
-            db, plant, start_date, end_date, "Panel Cleaning"
+            db, plant, cycle_start_date, cycle_end_date, "Panel Cleaning"
         )
         _render_overview_card(
             "Panel Cleaning", "", metrics["panel_pct"], metrics["panel_done"], metrics["panel_total"],
             f"Cycles completed: {panel_cycles_done} / {panel_cycles_total}"
         )
         satellite_table_map_page(db, user, plant, embedded=True, task_date=end_date, show_metrics=False, map_mode="panel", period_status=True, include_weeding=True)
-        st.progress(metrics["panel_pct"] / 100, text=f"Panel cleaning • {metrics['panel_pct']:.0f}%")
+        st.progress(max(0.0, min(1.0, float(metrics["panel_pct"]) / 100.0)), text=f"Panel cleaning • {metrics['panel_pct']:.0f}%")
 
     with grass_col:
         grass_cycles_done, grass_cycles_total = maintenance_cycle_summary(
-            db, plant, start_date, end_date, "Grass Cutting"
+            db, plant, cycle_start_date, cycle_end_date, "Grass Cutting"
         )
         _render_overview_card(
             "Grass Cutting", "", metrics["grass_pct"], metrics["grass_done"], metrics["grass_total"],
             f"Cycles completed: {grass_cycles_done} / {grass_cycles_total}"
         )
         satellite_table_map_page(db, user, plant, embedded=True, task_date=end_date, show_metrics=False, map_mode="grass", period_status=True, include_weeding=True)
-        st.progress(metrics["grass_pct"] / 100, text=f"Grass cutting • {metrics['grass_pct']:.0f}%")
+        st.progress(max(0.0, min(1.0, float(metrics["grass_pct"]) / 100.0)), text=f"Grass cutting • {metrics['grass_pct']:.0f}%")
 
     with repair_col:
         all_repair_items = db.query(RepairItem).filter(
@@ -4828,7 +4833,6 @@ def _render_inspection_category(db, user, plant, category):
             group_contexts = list(zip(tabs[:3], groups))
             with tabs[3]:
                 st.markdown("### Panel Inspection Report (Monthly)")
-                st.caption("Upload the monthly panel inspection report.")
                 panel_report_upload = st.file_uploader(
                     "Upload Panel Inspection Report (PDF or image)",
                     type=["pdf", "png", "jpg", "jpeg"],
@@ -4836,7 +4840,6 @@ def _render_inspection_category(db, user, plant, category):
                 )
         else:
             st.markdown("### Main Transformer Testing Report")
-            st.caption("Upload the transformer testing report as a PDF or image.")
             panel_report_upload = st.file_uploader(
                 "Upload Transformer Testing Report (PDF or image)",
                 type=["pdf", "png", "jpg", "jpeg"],
@@ -5142,9 +5145,6 @@ def _render_inspection_category(db, user, plant, category):
 def inspection_page(db, user, plant):
     header(plant)
     st.markdown("## Maintenance Inspections")
-    st.caption(
-        "Select a maintenance process. CCTV is included under Safety Checks, and Main Transformer Inspection is grouped under Switch Yard Inspection."
-    )
 
     categories = [
         "Daily Inspection", "Inverter Inspection", "Panel Inspection",
