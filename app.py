@@ -1,4 +1,4 @@
- 
+
 import os   
 import re   
 import io   
@@ -7355,6 +7355,8 @@ def load_mdp_sop_pages():
 
     base_dir = Path(__file__).resolve().parent
     candidates = [
+        base_dir / "MDP_SOP_2026(1).pdf",
+        base_dir / "MDP_SOP_2026.pdf",
         base_dir / "MDP_SOP_2026_Draft(20261126-090410).pdf",
         base_dir / "MDP_SOP_2026_Draft(20261126-080942).pdf",
         base_dir / "MDP_SOP_2026_Draft(10).pdf",
@@ -7362,7 +7364,6 @@ def load_mdp_sop_pages():
         base_dir / "MDP_SOP_2026_Draft(4).pdf",
         base_dir / "MDP_SOP_2026_Draft(1).pdf",
         base_dir / "MDP_SOP_2026_Draft.pdf",
-        base_dir / "MDP_SOP_2026.pdf",
     ]
     pdf_path = next((item for item in candidates if item.is_file()), None)
     if pdf_path is None:
@@ -8431,6 +8432,11 @@ def _solar_sop_localize_options(options, language):
     if language == "English":
         return options
     translations = {
+        "Purpose": "අරමුණ",
+        "Scope": "විෂය පථය",
+        "Required PPE": "අවශ්‍ය PPE",
+        "Safety Precautions": "ආරක්ෂක පූර්වෝපායන්",
+        "Procedure": "ක්‍රියා පටිපාටිය",
         "Cleaning method and mechanism": "පිරිසිදු කිරීමේ ක්‍රමය සහ යාන්ත්‍රණය",
         "Cleaning equipment and materials": "පිරිසිදු කිරීමේ උපකරණ සහ ද්‍රව්‍ය",
         "Cleaning steps and procedure": "පිරිසිදු කිරීමේ පියවර සහ ක්‍රියාපටිපාටිය",
@@ -8670,24 +8676,27 @@ def _solar_sop_followup_options(procedure, pages, language="English"):
     ).casefold()
 
     candidates = [
-        (("purpose", "scope"),
-         ("Purpose and scope", "Explain the purpose and scope."),
-         ("අරමුණ සහ විෂය පථය", "Explain the purpose and scope.")),
+        (("purpose",),
+         ("Purpose", "Show the exact Purpose section from the selected SOP."),
+         ("අරමුණ", "Show the exact Purpose section from the selected SOP.")),
+        (("scope",),
+         ("Scope", "Show the exact Scope section from the selected SOP."),
+         ("විෂය පථය", "Show the exact Scope section from the selected SOP.")),
         (("prerequisite", "ppe", "personal protective", "protective equipment"),
-         ("Prerequisites and PPE", "What prerequisites and PPE are required?"),
-         ("පෙර සූදානම සහ PPE", "What prerequisites and PPE are required?")),
+         ("Required PPE", "Show the required PPE specified in the selected SOP."),
+         ("අවශ්‍ය PPE", "Show the required PPE specified in the selected SOP.")),
         (("responsib", "responsible person", "sop owner", "duties"),
          ("Responsibilities", "Who is responsible and what are their duties?"),
          ("වගකීම්", "Who is responsible and what are their duties?")),
         (("safety", "hazard", "precaution", "risk"),
-         ("Safety precautions", "Explain the safety precautions and hazards."),
-         ("ආරක්ෂක පූර්වෝපායන්", "Explain the safety precautions and hazards.")),
+         ("Safety Precautions", "Show the exact Safety Precautions section from the selected SOP."),
+         ("ආරක්ෂක පූර්වෝපායන්", "Show the exact Safety Precautions section from the selected SOP.")),
         (("procedure", "step", "operation", "maintenance", "process"),
-         ("Step-by-step instructions", "Explain the procedure step by step."),
-         ("පියවරෙන් පියවර උපදෙස්", "Explain the procedure step by step.")),
+         ("Procedure", "Show the procedure specified in the selected SOP."),
+         ("ක්‍රියා පටිපාටිය", "Show the procedure specified in the selected SOP.")),
         (("checklist", "record", "report", "form", "chk-"),
-         ("Checklist and records", "What checklist and records are required?"),
-         ("පිරික්සුම් ලැයිස්තුව සහ වාර්තා", "What checklist and records are required?")),
+         ("Checklist and records", "Show the checklist and records guidance in the selected SOP."),
+         ("පිරික්සුම් ලැයිස්තුව සහ වාර්තා", "Show the checklist and records guidance in the selected SOP.")),
     ]
 
     options = []
@@ -8698,66 +8707,84 @@ def _solar_sop_followup_options(procedure, pages, language="English"):
 
 
 
-def _solar_sop_answer_purpose_scope(procedure, pages, language="English"):
-    """Return only the selected SOP's Purpose and Scope content."""
+def _solar_sop_extract_exact_section(procedure, pages, section, language="English"):
+    """Extract one complete named section from the selected SOP without LLM paraphrasing."""
     selected_pages = _solar_sop_pages_for_procedure(procedure, pages)
     source_parts = []
-    seen = set()
     for item in sorted(selected_pages, key=lambda x: (x.get("page") or 0)):
-        body = re.sub(r"\s+", " ", (item.get("text") or "")).strip()
-        if body and body.casefold() not in seen:
-            seen.add(body.casefold())
+        body = (item.get("text") or "").strip()
+        if body:
             source_parts.append(body)
-    source_context = "\n\n".join(source_parts)
+    source = "\n".join(source_parts)
 
-    language_instruction = (
-        "Write the answer in English. Where the source includes Sinhala text "
-        "alongside the English Purpose and Scope, preserve that Sinhala text too."
-        if language == "English"
-        else "Write the answer in Sinhala only. Use the Sinhala Purpose and Scope "
-             "wording present in the source; do not add English translations."
-    )
-    system_prompt = """
-You are an exact-source extraction assistant for the Vidullanka PLC MDP Solar SOP.
-Use ONLY the supplied selected SOP source text.
-The user selected the button "Purpose and scope".
-Return ONLY the content under the source headings "Purpose" and "Scope"
-(or their bilingual equivalents). Include both sections, in their original
-order, with their complete explanatory paragraphs.
-Do not answer with prerequisites, responsibilities, PPE, safety precautions,
-procedure steps, checklist details, or unrelated content.
-Do not paraphrase, summarize, expand, infer, or invent. Preserve technical
-terms, plant names, and the meaning of the source. If the source contains
-both English and Sinhala versions, preserve both versions without mixing
-sentences or creating a new translation.
-Use clear headings **Purpose** and **Scope**. Do not mention PDF pages.
-If either section is not present in the supplied source, state that it is not
-specified rather than guessing.
-""".strip()
-    user_prompt = f"""
-Selected SOP: {procedure['number']} — {procedure['title']}
-Language preference: {language_instruction}
+    headings = {
+        "purpose": r"Purpose\s*(?:/\s*[^\n]+)?",
+        "scope": r"Scope\s*(?:/\s*[^\n]+)?",
+        "ppe": r"(?:Required\s+PPE|Prerequisites\s+and\s+PPE)\s*(?:/\s*[^\n]+)?",
+        "safety": r"Safety\s+Precautions\s*(?:/\s*[^\n]+)?",
+        "procedure": r"Procedure\s*(?:/\s*[^\n]+)?",
+        "checklist": r"Quick\s+Guide\s+for\s+Completing[^\n]*",
+    }
+    next_headings = {
+        "purpose": ["scope", "ppe", "safety", "procedure"],
+        "scope": ["ppe", "safety", "procedure"],
+        "ppe": ["safety", "procedure"],
+        "safety": ["procedure"],
+        "procedure": ["checklist"],
+        "checklist": [],
+    }
+    key = section.casefold()
+    heading = headings.get(key)
+    if not heading:
+        return None
 
-SELECTED SOP SOURCE TEXT:
-{source_context[:24000]}
+    start_match = re.search(r"(?im)^\s*" + heading + r"\s*$", source)
+    if not start_match:
+        # PDF text extraction may keep the bilingual heading and its first line together.
+        start_match = re.search(r"(?im)^\s*" + heading + r"\s*\n", source)
+    if not start_match:
+        return None
+    start = start_match.start()
+    end = len(source)
+    for next_key in next_headings.get(key, []):
+        next_match = re.search(r"(?im)^\s*" + headings[next_key] + r"\s*$", source[start_match.end():])
+        if next_match:
+            end = min(end, start_match.end() + next_match.start())
+    extracted = source[start:end].strip()
+    # Strip running page furniture only; keep the actual source wording and bilingual text.
+    extracted = re.sub(r"(?m)^\s*VIDULLANKA PLC\s*\d+\s*$", "", extracted)
+    extracted = re.sub(r"(?m)^\s*SOP\s*#:\s*.*$", "", extracted)
+    extracted = re.sub(r"(?m)^\s*SOP Owner:.*$", "", extracted)
+    extracted = re.sub(r"\n{3,}", "\n\n", extracted).strip()
+    if not extracted:
+        return None
 
-Extract the complete Purpose and Scope sections only.
-""".strip()
+    labels = {
+        "purpose": ("Purpose", "අරමුණ"),
+        "scope": ("Scope", "විෂය පථය"),
+        "ppe": ("Required PPE", "අවශ්‍ය පුද්ගල ආරක්ෂක උපකරණ"),
+        "safety": ("Safety Precautions", "ආරක්ෂක පූර්වෝපායන්"),
+        "procedure": ("Procedure", "ක්‍රියා පටිපාටිය"),
+        "checklist": ("Checklist and records", "පිරික්සුම් ලැයිස්තුව සහ වාර්තා"),
+    }
+    english_label, sinhala_label = labels[key]
+    if language == "Sinhala":
+        # Retain source Sinhala text; the PDF may contain English labels in the headings.
+        return f"**{sinhala_label}**\n\n{extracted}"
+    return f"**{english_label}**\n\n{extracted}"
 
-    generated = _solar_sop_llm_completion(
-        system_prompt, user_prompt, max_tokens=1400
-    )
-    if generated:
-        return generated.strip()
 
-    # Safe fallback: show the selected SOP text rather than generating
-    # unrelated or unsupported content when the model is unavailable.
+def _solar_sop_answer_purpose_scope(procedure, pages, language="English"):
+    """Return the selected SOP's exact Purpose and Scope source wording."""
+    purpose = _solar_sop_extract_exact_section(procedure, pages, "purpose", language)
+    scope = _solar_sop_extract_exact_section(procedure, pages, "scope", language)
+    parts = [part for part in (purpose, scope) if part]
+    if parts:
+        return "\n\n".join(parts)
     return (
-        "**Purpose and Scope could not be generated automatically.** "
-        "Please check the selected SOP source text or configure the SOP agent model."
-        if language == "English"
-        else "**අරමුණ සහ විෂය පථය ස්වයංක්‍රීයව ලබාගත නොහැකි විය.** "
-             "කරුණාකර තෝරාගත් SOP මූලාශ්‍රය පරීක්ෂා කරන්න."
+        "**Purpose and Scope are not available in the selected SOP text.**"
+        if language == "English" else
+        "**තෝරාගත් SOP පෙළෙහි අරමුණ සහ විෂය පථය ලබාගත නොහැක.**"
     )
 
 
@@ -9096,15 +9123,28 @@ def render_solar_sop_agent(selected_plant=None):
                                 f"Using only {selected_procedure['number']} — "
                                 f"{selected_procedure['title']}: {option_question}"
                             )
-                            if option_label in ("Purpose and scope", "අරමුණ සහ විෂය පථය"):
-                                # This option must return the actual Purpose and
-                                # Scope sections from the selected SOP only.
-                                followup_response = _solar_sop_answer_purpose_scope(
-                                    selected_procedure, selected_pages, language
+                            exact_section_map = {
+                                "Purpose": "purpose", "අරමුණ": "purpose",
+                                "Scope": "scope", "විෂය පථය": "scope",
+                                "Required PPE": "ppe", "අවශ්‍ය PPE": "ppe",
+                                "Safety Precautions": "safety", "ආරක්ෂක පූර්වෝපායන්": "safety",
+                                "Procedure": "procedure", "ක්‍රියා පටිපාටිය": "procedure",
+                                "Checklist and records": "checklist",
+                                "පිරික්සුම් ලැයිස්තුව සහ වාර්තා": "checklist",
+                            }
+                            section_key = exact_section_map.get(option_label)
+                            if section_key:
+                                # These choices return their matching source section,
+                                # not a generated answer from a neighbouring SOP topic.
+                                followup_response = _solar_sop_extract_exact_section(
+                                    selected_procedure, selected_pages, section_key, language
+                                ) or (
+                                    f"**{option_label} is not specified in the selected SOP section.**"
+                                    if language == "English" else
+                                    f"**තෝරාගත් SOP කොටසෙහි {option_label} සඳහන් කර නොමැත.**"
                                 )
                             else:
-                                # Keep every other follow-up option's existing
-                                # behaviour unchanged.
+                                # Keep the existing behaviour for the other focused options.
                                 followup_response, _ = answer_from_mdp_sop(
                                     contextual_question,
                                     selected_pages,
