@@ -8,7 +8,7 @@ import uuid
 import hashlib 
 import hmac
 import smtplib
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta 
 from email.message import EmailMessage
 
 import pandas as pd
