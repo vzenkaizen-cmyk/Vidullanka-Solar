@@ -3,7 +3,7 @@ import os
 import re   
 import io 
 import json  
-import base64 
+import base64
 import uuid   
 import hashlib 
 import hmac
@@ -2185,17 +2185,22 @@ def top_nav(db, user):
         compact_sidebar = bool(st.session_state.get("sidebar_compact", False))
         if compact_sidebar:
             st.markdown('<div class="sidebar-compact-mode"></div>', unsafe_allow_html=True)
-            compact_codes = {"HS1": "H1", "HS2": "H2", "MDP": "MDP",
-                             "MTR": "MTR", "ORK": "ORK", "DPV": "DPV"}
-            for compact_plant in plants:
-                code = str(compact_plant.code or "").upper()
-                short_label = compact_codes.get(code, code[:4] or "SITE")
-                if st.button(short_label, key=f"compact_plant_{compact_plant.id}",
-                             help=display_plant_name(compact_plant),
-                             type="primary" if compact_plant.id == current_id else "secondary",
-                             use_container_width=True):
-                    st.session_state.selected_plant_id = compact_plant.id
-                    st.rerun()
+            # A real selectbox remains available after the sidebar is collapsed;
+            # never replace the site list with narrow, vertically wrapped buttons.
+            compact_selected = st.selectbox(
+                "Site",
+                list(plant_options.keys()),
+                index=list(plant_options.values()).index(current_id)
+                    if current_id in plant_options.values() else 0,
+                key="compact_top_plant",
+                label_visibility="collapsed",
+                help="Choose a solar plant",
+            )
+            selected_compact_id = plant_options[compact_selected]
+            if selected_compact_id != st.session_state.get("selected_plant_id"):
+                st.session_state.selected_plant_id = selected_compact_id
+                st.session_state["top_plant"] = compact_selected
+                st.rerun()
         else:
             st.markdown('<div class="sidebar-brand">Solar Maintenance</div>', unsafe_allow_html=True)
             st.markdown(f'<div class="sidebar-sub">{user.full_name} • {user.role.title()}</div>', unsafe_allow_html=True)
@@ -2203,6 +2208,7 @@ def top_nav(db, user):
                                          index=list(plant_options.keys()).index(current_name),
                                          key="top_plant")
             st.session_state.selected_plant_id = plant_options[selected_name]
+            st.session_state["compact_top_plant"] = selected_name
             st.divider()
             st.caption("🟢 System Online")
 
@@ -2339,6 +2345,22 @@ def render_solar_layout(db, plant, task_date):
     html.append('</div>')
     st.markdown(''.join(html), unsafe_allow_html=True)
 
+@st.cache_data(show_spinner=False)
+def _cached_satellite_image_data(image_path, modified_at):
+    """Cache image bytes by path and modification time to speed up map rerenders."""
+    with open(image_path, "rb") as image_file:
+        return image_file.read()
+
+
+@st.cache_data(show_spinner=False)
+def _cached_satellite_image_uri(image_path, modified_at):
+    """Cache the encoded aerial image URI; DPV's large map is reused across reruns."""
+    with open(image_path, "rb") as image_file:
+        image_bytes = image_file.read()
+    mime = "image/png" if image_path.lower().endswith(".png") else "image/jpeg"
+    return f"data:{mime};base64,{base64.b64encode(image_bytes).decode('ascii')}"
+
+
 def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, show_metrics=True, map_mode="both", period_status=False, status_category=None, include_weeding=False):
     """Show the same satellite photo with status overlays limited to the current page.
 
@@ -2456,11 +2478,17 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
             image_mime = "image/png"
         else:
             img_width, img_height = im.size
-            with open(image_path, "rb") as image_file:
-                image_bytes = image_file.read()
+            image_bytes = _cached_satellite_image_data(
+                image_path, os.path.getmtime(image_path)
+            )
             image_mime = "image/png" if image_path.lower().endswith(".png") else "image/jpeg"
-    encoded = base64.b64encode(image_bytes).decode("ascii")
-    image_uri = f"data:{image_mime};base64,{encoded}"
+    if dpv_reference and not rotate_hrn2_map:
+        image_uri = _cached_satellite_image_uri(
+            image_path, os.path.getmtime(image_path)
+        )
+    else:
+        encoded = base64.b64encode(image_bytes).decode("ascii")
+        image_uri = f"data:{image_mime};base64,{encoded}"
 
     if ork_grass_reference or dpv_reference or clean_panel_reference:
         # ORK Grass Cutting uses its separate clean aerial photo without added
@@ -2510,7 +2538,7 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                     dtext.append(f"{asset} — Grass cutting: {'Completed' if done else 'Pending'}")
                 clean_fig.add_trace(go.Scatter(
                     x=dx, y=dy, mode="markers+text",
-                    marker=dict(size=19, color=["#16e879" if "Completed" in t else "#42b883" for t in dtext],
+                    marker=dict(size=19, color=["#16a66a" if "Completed" in t else "#e5484d" for t in dtext],
                                 line=dict(color="#ffffff", width=2)),
                     text=[f"Z{i+1}" for i in range(len(dx))], textposition="middle center",
                     textfont=dict(size=9, color="#ffffff"), hovertext=dtext, hoverinfo="text",
@@ -2576,15 +2604,13 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                             x0=x0 * img_width, x1=x1 * img_width,
                             y0=(1 - bottom) * img_height,
                             y1=(1 - top) * img_height,
-                            line=dict(color=[
-                                "#16a66a", "#20a879", "#28b58b", "#319b75", "#49ad82",
-                                "#5abf91", "#188f67", "#2c9d70", "#42ad7c", "#5abd8b",
-                                "#16865e", "#27966b", "#3aa77a", "#4bb888", "#63c995",
-                                "#087f59", "#22966d"
-                            ][region_index], width=1.25),
-                            # Green-only status overlay; the source image already marks zones.
-                            fillcolor=("rgba(0,190,105,0.62)" if done
-                                       else "rgba(22,166,106,0.20)"),
+                            line=dict(
+                                color="#16a66a" if done else "#e5484d",
+                                width=0.8,
+                            ),
+                            # Green means completed; red means not completed.
+                            fillcolor=("rgba(22,166,106,0.68)" if done
+                                       else "rgba(229,72,77,0.62)"),
                             layer="above",
                         )
                 # One combined hover trace replaces hundreds of separate traces.
@@ -2636,7 +2662,7 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                 done = bool(rec and rec.status == "Completed")
                 dot_x.append(cx * img_width)
                 dot_y.append((1 - cy) * img_height)
-                dot_colors.append("#00e676" if done else "#42b883")
+                dot_colors.append("#16a66a" if done else "#e5484d")
                 dot_text.append(f"{zone_name} — Grass cutting: {'Completed' if done else 'Pending'}")
             clean_fig.add_trace(go.Scatter(
                 x=dot_x, y=dot_y, mode="markers+text",
@@ -3400,6 +3426,33 @@ def maintenance_cycle_plan(start_date, end_date, category, anchor_date=None):
     return windows
 
 
+def _maintenance_site_plant_ids(db, plant):
+    """Return IDs belonging to this exact site, including its known legacy code aliases."""
+    code = str(getattr(plant, "code", "") or "").strip().upper()
+    name = str(getattr(plant, "name", "") or "").strip().upper().replace(" ", "")
+    aliases_by_code = {
+        "HS1": {"HS1", "HRN", "HRN1", "HRN 1"},
+        "HRN": {"HS1", "HRN", "HRN1", "HRN 1"},
+        "HRN1": {"HS1", "HRN", "HRN1", "HRN 1"},
+        "HS2": {"HS2", "HRN2", "HRN 2"},
+        "HRN2": {"HS2", "HRN2", "HRN 2"},
+        "MTR": {"MTR", "MTR-I", "MTR-II"},
+    }
+    aliases = aliases_by_code.get(code)
+    if not aliases:
+        return [plant.id]
+    ids = {plant.id}
+    for candidate in db.query(Plant).all():
+        candidate_code = str(candidate.code or "").strip().upper()
+        candidate_name = str(candidate.name or "").strip().upper().replace(" ", "")
+        if candidate_code in aliases or any(
+            alias.replace(" ", "").replace("-", "") in candidate_name
+            for alias in aliases
+        ):
+            ids.add(candidate.id)
+    return sorted(ids)
+
+
 def maintenance_cycle_summary(db, plant, start_date, end_date, category):
     """Count completed calendar cycles from the plant's saved activity log.
 
@@ -3478,7 +3531,7 @@ def maintenance_cycle_summary(db, plant, start_date, end_date, category):
     rows = (
         db.query(MaintenanceRecord)
         .filter(
-            MaintenanceRecord.plant_id == plant.id,
+            MaintenanceRecord.plant_id.in_(_maintenance_site_plant_ids(db, plant)),
             MaintenanceRecord.category.in_(categories),
             MaintenanceRecord.task_date >= start_date,
             MaintenanceRecord.task_date <= end_date,
@@ -5499,11 +5552,24 @@ def loss_repair_page(db, user, plant):
                 "to this plant. Check the repair_items.plant_id mapping and confirm "
                 "that the deployed DATABASE_URL points to the same Neon branch as the records."
             )
-        st.caption(f"{len(open_items)} open / in-progress repair item(s)")
-        if not open_items:
-            st.success("No open repair items found for this plant.")
+        repair_filter = st.selectbox(
+            "Show repair items",
+            ["All", "In Progress", "Open"],
+            key=f"repair_open_filter_{plant.id}",
+        )
+        filtered_open_items = (
+            open_items if repair_filter == "All"
+            else [item for item in open_items if item.status == repair_filter]
+        )
+        st.caption(
+            f"{len(filtered_open_items)} {repair_filter.lower()} repair item(s)"
+            if repair_filter != "All"
+            else f"{len(filtered_open_items)} open / in-progress repair item(s)"
+        )
+        if not filtered_open_items:
+            st.info(f"No {repair_filter.lower()} repair items found for this plant.")
         else:
-            for item in open_items:
+            for item in filtered_open_items:
                 render_repair_details(item, allow_update=True)
 
 
