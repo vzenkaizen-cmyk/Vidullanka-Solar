@@ -2591,8 +2591,9 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                     )
                     for left, top, right, bottom in dpv_array_regions
                 ]
-                # The 366 registered tables are drawn as distinct cells. DPV Z6
-                # has 39 tables in a 3-row by 13-column layout.
+                # Distribute the 366 registered tables across the 17 visible
+                # panel banks. Z6 is bank 7: 39 tables in a 3-row by 13-column layout.
+                trace_counts = [21, 21, 21, 21, 21, 21, 39, 21, 21, 21, 21, 21, 20, 20, 20, 20, 16]
                 if len(table_assets) != 366 or len(dpv_array_regions) != len(trace_counts) or sum(trace_counts) != 366:
                     raise ValueError(
                         f"DPV layout requires exactly 366 registered tables; "
