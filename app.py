@@ -3956,9 +3956,9 @@ def overview_page(db, user, plant):
 
     records = filtered_records(db, plant.id, start_date, end_date, None, "All")
     metrics = dashboard_metrics(db, plant, records, start_date, end_date)
-    # Show cycle completion for the current calendar year using saved maintenance records.
-    cycle_start_date = date(today.year, 1, 1)
-    cycle_end_date = today
+    # Cycle completion and targets follow the overview's selected date range.
+    cycle_start_date = start_date
+    cycle_end_date = end_date
 
     # Use each asset's latest saved record within the selected month, not only
     # a record saved on the month's final day.
@@ -4027,7 +4027,7 @@ def overview_page(db, user, plant):
         )
         _render_overview_card(
             "Panel Cleaning", "", metrics["panel_pct"], metrics["panel_done"], metrics["panel_total"],
-            f"Cycles completed in {today.year}: {panel_cycles_done} / {panel_cycles_total}"
+            f"Cycles completed for selected range: {panel_cycles_done} / {panel_cycles_total}"
         )
         satellite_table_map_page(db, user, plant, embedded=True, task_date=end_date, show_metrics=False, map_mode="panel", period_status=True, include_weeding=True)
         st.progress(max(0.0, min(1.0, float(metrics["panel_pct"]) / 100.0)), text=f"Panel cleaning • {metrics['panel_pct']:.0f}%")
@@ -4038,7 +4038,7 @@ def overview_page(db, user, plant):
         )
         _render_overview_card(
             "Grass Cutting", "", metrics["grass_pct"], metrics["grass_done"], metrics["grass_total"],
-            f"Cycles completed in {today.year}: {grass_cycles_done} / {grass_cycles_total}"
+            f"Cycles completed for selected range: {grass_cycles_done} / {grass_cycles_total}"
         )
         satellite_table_map_page(db, user, plant, embedded=True, task_date=end_date, show_metrics=False, map_mode="grass", period_status=True, include_weeding=True)
         st.progress(max(0.0, min(1.0, float(metrics["grass_pct"]) / 100.0)), text=f"Grass cutting • {metrics['grass_pct']:.0f}%")
@@ -7928,7 +7928,10 @@ def _run_solar_sop_graph(question, pages, thread_id, language, context_prompt):
     return answer or None
 
 
-def answer_from_mdp_sop(question, pages, language="English", history=None, thread_id=None):
+def answer_from_mdp_sop(
+    question, pages, language="English", history=None, thread_id=None,
+    procedure_override=None,
+):
     """
     Produce a complete, logically ordered answer grounded in retrieved MDP SOP
     passages. The model writes the answer directly in the requested language.
@@ -7982,7 +7985,7 @@ def answer_from_mdp_sop(question, pages, language="English", history=None, threa
         (int(item.get("page") or 0) for item in (page_context or []) if item.get("page")),
         default=0,
     )
-    selected_index_entry = next(
+    selected_index_entry = procedure_override or next(
         (
             item for item in _solar_sop_procedure_catalog()
             if item["start"] <= first_page <= item["end"]
@@ -9049,6 +9052,7 @@ def render_solar_sop_agent(selected_plant=None):
                                     answer_language,
                                     history=st.session_state.solar_sop_chat_history,
                                     thread_id=st.session_state.solar_sop_thread_id,
+                                    procedure_override=relevant_procedure,
                                 )
                             else:
                                 response = (
