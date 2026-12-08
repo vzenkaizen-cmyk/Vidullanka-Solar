@@ -7962,6 +7962,9 @@ def answer_from_mdp_sop(
     retrieval_question = _solar_sop_retrieval_query(question)
     matches = retrieve_mdp_sop_context(retrieval_question, pages, limit=8)
 
+    if not matches and procedure_override and pages:
+        matches = list(pages)
+
     if not matches:
         # For Sinhala questions, try a model-assisted translation if the
         # translation package/network was unavailable during retrieval.
@@ -7996,9 +7999,13 @@ def answer_from_mdp_sop(
     selected_page_numbers = sorted({
         item.get("page") for item in matches if item.get("page")
     })
-    page_context = [
-        item for item in pages if item.get("page") in selected_page_numbers
-    ] or matches
+    page_context = (
+        list(pages)
+        if procedure_override and pages
+        else [
+            item for item in pages if item.get("page") in selected_page_numbers
+        ] or matches
+    )
 
     sop_number, sop_title = _solar_sop_reference_metadata(page_context)
 
@@ -8167,7 +8174,36 @@ question, use a logical flow and do not omit relevant source-supported steps.
         system_prompt, user_prompt, max_tokens=2200
     )
     if generated:
-        # Add a compact, stable reference even if the model omits it.
+        reference_lines = [
+            "**SOP Reference**",
+            "",
+            f"- **SOP No.:** {sop_number}",
+            f"- **SOP Title:** {sop_title}",
+        ]
+        if checklist_reference:
+            reference_lines.append(f"- **Checklist reference:** {checklist_reference}")
+        if responsible:
+            reference_lines.append(f"- **Responsible person/role:** {responsible}")
+        reference_block = "\\n".join(reference_lines)
+
+        reference_heading = re.search(
+            r"(?im)^\\s*(?:#{1,6}\\s*)?(?:\\*\\*)?SOP Reference(?:\\*\\*)?\\s*$",
+            generated,
+        )
+        details_heading = re.search(
+            r"(?im)^\\s*(?:#{1,6}\\s*)?(?:\\*\\*)?Relevant source details(?:\\*\\*)?\\s*$",
+            generated,
+        )
+        if details_heading:
+            prefix_start = reference_heading.start() if reference_heading else 0
+            generated = (
+                generated[:prefix_start]
+                + reference_block
+                + "\\n\\n"
+                + generated[details_heading.start():]
+            )
+        else:
+            generated = reference_block + "\\n\\n" + generated.strip()
         return generated, matches
 
     # Deterministic fallback for deployments where no LLM API key is configured.
