@@ -8203,7 +8203,7 @@ question, use a logical flow and do not omit relevant source-supported steps.
                 + generated[details_heading.start():]
             )
         else:
-            generated = reference_block + "\\n\\n" + generated.strip()
+            generated = reference_block + "\n\n" + generated.strip()
         return generated, matches
 
     # Deterministic fallback for deployments where no LLM API key is configured.
