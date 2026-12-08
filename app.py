@@ -873,7 +873,7 @@ def status_map(db, plant_id, category, task_date):
 
 
 def status_map_for_period(db, plant_id, category, start_date, end_date):
-    """Return each asset's latest saved status inside the selected reporting period."""
+    """Return each asset's latest completed status, if any, inside the selected period."""
     rows = (
         db.query(MaintenanceRecord)
         .filter(
@@ -887,7 +887,14 @@ def status_map_for_period(db, plant_id, category, start_date, end_date):
     )
     result = {}
     for row in rows:
-        result[row.asset_id] = row
+        current = result.get(row.asset_id)
+        if current is None:
+            result[row.asset_id] = row
+            continue
+        current_completed = maintenance_record_completed(current, category)
+        row_completed = maintenance_record_completed(row, category)
+        if row_completed or not current_completed:
+            result[row.asset_id] = row
     return result
 
 
@@ -2538,7 +2545,7 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                     dtext.append(f"{asset} — Grass cutting: {'Completed' if done else 'Pending'}")
                 clean_fig.add_trace(go.Scatter(
                     x=dx, y=dy, mode="markers+text",
-                    marker=dict(size=19, color=["#16a66a" if "Completed" in t else "#e5484d" for t in dtext],
+                    marker=dict(size=19, color=["#16a66a" if "Completed" in t else "#8b95a1" for t in dtext],
                                 line=dict(color="#ffffff", width=2)),
                     text=[f"Z{i+1}" for i in range(len(dx))], textposition="middle center",
                     textfont=dict(size=9, color="#ffffff"), hovertext=dtext, hoverinfo="text",
@@ -2605,12 +2612,12 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                             y0=(1 - bottom) * img_height,
                             y1=(1 - top) * img_height,
                             line=dict(
-                                color="#16a66a" if done else "#e5484d",
-                                width=0.8,
+                                color="#16a66a" if done else "rgba(245,248,250,0.90)",
+                                width=1.0,
                             ),
-                            # Green means completed; red means not completed.
+                            # Highlight completed tables; keep pending tables neutral.
                             fillcolor=("rgba(22,166,106,0.68)" if done
-                                       else "rgba(229,72,77,0.62)"),
+                                       else "rgba(245,248,250,0.10)"),
                             layer="above",
                         )
                 # One combined hover trace replaces hundreds of separate traces.
@@ -3453,15 +3460,15 @@ def _maintenance_site_plant_ids(db, plant):
     return sorted(ids)
 
 
-def maintenance_cycle_summary(db, plant, start_date, end_date, category):
-    """Count completed calendar cycles from the plant's saved activity log.
+def maintenance_cycle_progress(db, plant, start_date, end_date, category):
+    """Return completed asset-cycle work, expected work, and complete cycles.
 
-    Each asset can be recorded on different dates inside a cycle. A cycle is
-    complete only when all registered tables/zones are represented as completed
-    during that same calendar window. Repeated records never inflate the count.
+    Each asset is counted at most once in each calendar window, based on saved
+    maintenance records. A cycle is complete only when every registered
+    table/zone is represented as completed in that same window.
     """
     if category not in ("Panel Cleaning", "Grass Cutting") or start_date > end_date:
-        return 0, 0
+        return 0, 0, 0, 0
 
     is_panel = category == "Panel Cleaning"
     categories = (
@@ -3555,6 +3562,7 @@ def maintenance_cycle_summary(db, plant, start_date, end_date, category):
                 if is_completed(check_value) and table_asset in valid_assets:
                     day_assets.add(table_asset)
 
+    completed_asset_cycles = 0
     completed_cycles = 0
     for window_start, window_end in cycle_windows:
         window_assets = set()
@@ -3565,7 +3573,7 @@ def maintenance_cycle_summary(db, plant, start_date, end_date, category):
                 window_tables.update(asset for asset in assets if asset.startswith("T-"))
 
         if is_panel:
-            cycle_complete = required.issubset(window_assets)
+            completed_cycle_assets = window_assets.intersection(required)
         else:
             completed_zones = {asset for asset in window_assets if asset.startswith("Z-")}
             # HRN 1 legacy records may store grass cutting at table level.
@@ -3573,12 +3581,21 @@ def maintenance_cycle_summary(db, plant, start_date, end_date, category):
                 for zone, traces in zone_trace_map.items():
                     if {asset_key(trace) for trace in traces}.issubset(window_tables):
                         completed_zones.add(asset_key(zone))
-            cycle_complete = required.issubset(completed_zones)
+            completed_cycle_assets = completed_zones.intersection(required)
 
-        if cycle_complete:
+        completed_asset_cycles += len(completed_cycle_assets)
+        if required.issubset(completed_cycle_assets):
             completed_cycles += 1
 
-    return completed_cycles, len(cycle_windows)
+    total_asset_cycles = len(required) * len(cycle_windows)
+    return completed_asset_cycles, total_asset_cycles, completed_cycles, len(cycle_windows)
+
+def maintenance_cycle_summary(db, plant, start_date, end_date, category):
+    """Return only the count of completely covered cycles."""
+    _, _, completed_cycles, total_cycles = maintenance_cycle_progress(
+        db, plant, start_date, end_date, category
+    )
+    return completed_cycles, total_cycles
 
 
 def maintenance_cycle_window_to_date(db, plant, task_date, category):
@@ -3956,9 +3973,21 @@ def overview_page(db, user, plant):
 
     records = filtered_records(db, plant.id, start_date, end_date, None, "All")
     metrics = dashboard_metrics(db, plant, records, start_date, end_date)
-    # Cycle completion and targets follow the overview's selected date range.
+    # Cycle completion and progress follow the overview's selected date range.
     cycle_start_date = start_date
     cycle_end_date = end_date
+    panel_done, panel_total, panel_cycles_done, panel_cycles_total = maintenance_cycle_progress(
+        db, plant, cycle_start_date, cycle_end_date, "Panel Cleaning"
+    )
+    grass_done, grass_total, grass_cycles_done, grass_cycles_total = maintenance_cycle_progress(
+        db, plant, cycle_start_date, cycle_end_date, "Grass Cutting"
+    )
+    metrics["panel_done"] = panel_done
+    metrics["panel_total"] = panel_total
+    metrics["panel_pct"] = round(panel_done / panel_total * 100, 1) if panel_total else 0
+    metrics["grass_done"] = grass_done
+    metrics["grass_total"] = grass_total
+    metrics["grass_pct"] = round(grass_done / grass_total * 100, 1) if grass_total else 0
 
     # Use each asset's latest saved record within the selected month, not only
     # a record saved on the month's final day.
@@ -4022,9 +4051,6 @@ def overview_page(db, user, plant):
     panel_col, grass_col, repair_col = st.columns(3, gap="medium")
 
     with panel_col:
-        panel_cycles_done, panel_cycles_total = maintenance_cycle_summary(
-            db, plant, cycle_start_date, cycle_end_date, "Panel Cleaning"
-        )
         _render_overview_card(
             "Panel Cleaning", "", metrics["panel_pct"], metrics["panel_done"], metrics["panel_total"],
             f"Cycles completed for selected range: {panel_cycles_done} / {panel_cycles_total}"
@@ -4033,9 +4059,6 @@ def overview_page(db, user, plant):
         st.progress(max(0.0, min(1.0, float(metrics["panel_pct"]) / 100.0)), text=f"Panel cleaning • {metrics['panel_pct']:.0f}%")
 
     with grass_col:
-        grass_cycles_done, grass_cycles_total = maintenance_cycle_summary(
-            db, plant, cycle_start_date, cycle_end_date, "Grass Cutting"
-        )
         _render_overview_card(
             "Grass Cutting", "", metrics["grass_pct"], metrics["grass_done"], metrics["grass_total"],
             f"Cycles completed for selected range: {grass_cycles_done} / {grass_cycles_total}"
