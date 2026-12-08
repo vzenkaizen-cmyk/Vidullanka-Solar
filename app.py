@@ -8670,10 +8670,12 @@ def _solar_sop_pages_for_procedure(procedure, pages):
 
 def _solar_sop_followup_options(procedure, pages, language="English"):
     """Return only follow-up areas actually supported by the selected SOP."""
-    source_text = " ".join(
-        re.sub(r"\s+", " ", item.get("text") or "")
-        for item in (pages or [])
-    ).casefold()
+    source_text = "\n".join(
+        (item.get("text") or "") for item in (pages or [])
+    )
+
+    def has_section(pattern):
+        return re.search(pattern, source_text, flags=re.IGNORECASE | re.MULTILINE) is not None
 
     candidates = [
         (("purpose",),
@@ -8699,9 +8701,19 @@ def _solar_sop_followup_options(procedure, pages, language="English"):
          ("පිරික්සුම් ලැයිස්තුව සහ වාර්තා", "Show the checklist and records guidance in the selected SOP.")),
     ]
 
+    section_headings = [
+        r"^\s*Purpose(?:\s*/[^\n]+)?\s*$",
+        r"^\s*Scope(?:\s*/[^\n]+)?\s*$",
+        r"^\s*(?:Required\s+PPE|Prerequisites\s+and\s+PPE)(?:\s*/[^\n]+)?\s*$",
+        r"^\s*Responsibilities(?:\s*/[^\n]+)?\s*$",
+        r"^\s*Safety\s+Precautions(?:\s*/[^\n]+)?\s*$",
+        r"^\s*Procedure(?:\s*/[^\n]+)?\s*$",
+        r"^\s*(?:Checklist\s+and\s+records|Quick\s+Guide\s+for\s+Completing[^\n]*)(?:\s*/[^\n]+)?\s*$",
+    ]
+
     options = []
-    for keywords, english_option, sinhala_option in candidates:
-        if any(keyword in source_text for keyword in keywords):
+    for index, (_, english_option, sinhala_option) in enumerate(candidates):
+        if has_section(section_headings[index]):
             options.append(english_option if language == "English" else sinhala_option)
     return options
 
@@ -8996,15 +9008,37 @@ def render_solar_sop_agent(selected_plant=None):
                                     "අදාළ උපදෙස් බැලීම සඳහා පහතින් නිවැරදි ක්‍රියාපටිපාටිය තෝරන්න."
                                 )
                         else:
-                            response = (
-                                f"No matching procedure was found for **{clean_question}** in the MDP SOP. "
-                                "Try a more specific keyword such as inverter, MDB, transformer, startup, "
-                                "lockout, daily inspection, inventory, or A/C."
-                                if answer_language == "English" else
-                                f"**{clean_question}** සඳහා MDP SOP ලේඛනයේ ගැළපෙන ක්‍රියාපටිපාටියක් හමු නොවීය. "
-                                "Inverter, MDB, transformer, startup, lockout, daily inspection, inventory "
-                                "හෝ A/C වැනි වඩාත් නිශ්චිත මූලික වචනයක් භාවිත කරන්න."
+                            is_question = (
+                                "?" in clean_question
+                                or re.search(
+                                    r"(?i)^\s*(?:what|how|why|when|where|who|which|can|could|does|do|is|are|tell me|explain)\b",
+                                    clean_question,
+                                ) is not None
+                                or any(marker in clean_question for marker in ("කෙසේද", "කුමක්ද", "ඇයි", "ද?"))
                             )
+                            if is_question:
+                                response, _ = answer_from_mdp_sop(
+                                    (
+                                        "Answer using relevant information across the full MDP Solar SOP. "
+                                        "Search all procedures and sections, combine relevant source details, "
+                                        "and do not limit the answer to one procedure. Question: "
+                                        f"{clean_question}"
+                                    ),
+                                    pages,
+                                    answer_language,
+                                    history=st.session_state.solar_sop_chat_history,
+                                    thread_id=st.session_state.solar_sop_thread_id,
+                                )
+                            else:
+                                response = (
+                                    f"No matching procedure was found for **{clean_question}** in the MDP SOP. "
+                                    "Try a more specific keyword such as inverter, MDB, transformer, startup, "
+                                    "lockout, daily inspection, inventory, or A/C."
+                                    if answer_language == "English" else
+                                    f"**{clean_question}** සඳහා MDP SOP ලේඛනයේ ගැළපෙන ක්‍රියාපටිපාටියක් හමු නොවීය. "
+                                    "Inverter, MDB, transformer, startup, lockout, daily inspection, inventory "
+                                    "හෝ A/C වැනි වඩාත් නිශ්චිත මූලික වචනයක් භාවිත කරන්න."
+                                )
                         st.session_state.solar_sop_chat_history.append(
                             {"role": "assistant", "content": response}
                         )
@@ -9046,9 +9080,10 @@ def render_solar_sop_agent(selected_plant=None):
                         st.session_state.solar_sop_procedure_options = []
                         selected_pages = _solar_sop_pages_for_procedure(procedure, pages)
                         initial_question = (
-                            f"Explain the relevant procedure, purpose, scope, prerequisites, responsibilities, "
-                            f"safety requirements, steps and records in {procedure['number']} — {procedure['title']}. "
-                            "Use only the selected SOP section."
+                            f"Summarize {procedure['number']} — {procedure['title']} for the user. "
+                            "Use only the selected SOP section. Give a concise overview of its purpose and "
+                            "main requirements and actions. Include only topics and details relevant to this SOP; "
+                            "do not add generic headings or unrelated responsibilities, checklists, or records."
                         )
                         response, _ = answer_from_mdp_sop(
                             initial_question,
