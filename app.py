@@ -2591,54 +2591,60 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                     )
                     for left, top, right, bottom in dpv_array_regions
                 ]
-                # Exactly 366 table traces distributed across all 17 banks.
-                trace_counts = [22] * 9 + [21] * 8
-                if len(table_assets) != 366 or sum(trace_counts) != 366:
+                # The 366 registered tables are drawn as distinct cells. DPV Z6
+                # has 39 tables in a 3-row by 13-column layout.
+                if len(table_assets) != 366 or len(dpv_array_regions) != len(trace_counts) or sum(trace_counts) != 366:
                     raise ValueError(
                         f"DPV layout requires exactly 366 registered tables; "
                         f"found {len(table_assets)}"
                     )
+                table_cells = []
                 table_cursor = 0
                 for region_index, (left, top, right, bottom) in enumerate(dpv_array_regions):
                     bank_assets = table_assets[table_cursor:table_cursor + trace_counts[region_index]]
                     table_cursor += trace_counts[region_index]
-                    if not bank_assets:
-                        continue
-                    bank_width = (right - left) / len(bank_assets)
-                    for trace_index, asset in enumerate(bank_assets):
-                        x0 = left + trace_index * bank_width
-                        x1 = x0 + bank_width
-                        record = panel_records.get(asset)
-                        done = bool(record and maintenance_record_completed(record, "Panel Cleaning"))
-                        clean_fig.add_shape(
-                            type="rect",
-                            x0=x0 * img_width, x1=x1 * img_width,
-                            y0=(1 - bottom) * img_height,
-                            y1=(1 - top) * img_height,
-                            line=dict(
-                                color="#16a66a" if done else "#e5484d",
-                                width=0.8,
-                            ),
-                            # Each of the 366 tables is green when completed and red while pending.
-                            fillcolor=("rgba(22,166,106,0.60)" if done
-                                       else "rgba(229,72,77,0.48)"),
-                            layer="above",
-                        )
-                # One combined hover trace replaces hundreds of separate traces.
+                    if region_index == 6:
+                        for cell_index, asset in enumerate(bank_assets):
+                            row_index, column_index = divmod(cell_index, 13)
+                            cell_left = left + column_index * (right - left) / 13
+                            cell_right = left + (column_index + 1) * (right - left) / 13
+                            cell_top = top + row_index * (bottom - top) / 3
+                            cell_bottom = top + (row_index + 1) * (bottom - top) / 3
+                            table_cells.append((asset, cell_left, cell_top, cell_right, cell_bottom, region_index))
+                    else:
+                        bank_width = (right - left) / max(1, len(bank_assets))
+                        for trace_index, asset in enumerate(bank_assets):
+                            cell_left = left + trace_index * bank_width
+                            cell_right = cell_left + bank_width
+                            table_cells.append((asset, cell_left, top, cell_right, bottom, region_index))
+
+                for asset, left, top, right, bottom, region_index in table_cells:
+                    record = panel_records.get(asset)
+                    done = bool(record and maintenance_record_completed(record, "Panel Cleaning"))
+                    clean_fig.add_shape(
+                        type="rect",
+                        x0=left * img_width, x1=right * img_width,
+                        y0=(1 - bottom) * img_height,
+                        y1=(1 - top) * img_height,
+                        line=dict(
+                            color="#16a66a" if done else "rgba(255,255,255,0.95)",
+                            width=1.0,
+                        ),
+                        # Pending tables stay unfilled; completed tables turn green.
+                        fillcolor=("rgba(22,166,106,0.64)" if done else "rgba(255,255,255,0.02)"),
+                        layer="above",
+                    )
+
                 hover_x, hover_y, hover_text = [], [], []
-                table_cursor = 0
-                for region_index, (left, top, right, bottom) in enumerate(dpv_array_regions):
-                    bank_assets = table_assets[table_cursor:table_cursor + trace_counts[region_index]]
-                    table_cursor += trace_counts[region_index]
-                    bank_width = (right - left) / max(1, len(bank_assets))
-                    for trace_index, asset in enumerate(bank_assets):
-                        x0 = left + trace_index * bank_width
-                        x1 = x0 + bank_width
-                        record = panel_records.get(asset)
-                        done = bool(record and maintenance_record_completed(record, "Panel Cleaning"))
-                        hover_x.append(((x0 + x1) / 2) * img_width)
-                        hover_y.append((1 - (top + bottom) / 2) * img_height)
-                        hover_text.append(f"{asset} — Panel cleaning: {'Completed' if done else 'Pending'}")
+                for asset, left, top, right, bottom, region_index in table_cells:
+                    record = panel_records.get(asset)
+                    done = bool(record and maintenance_record_completed(record, "Panel Cleaning"))
+                    hover_x.append(((left + right) / 2) * img_width)
+                    hover_y.append((1 - (top + bottom) / 2) * img_height)
+                    zone_label = "Z-06 — " if region_index == 6 else ""
+                    hover_text.append(
+                        f"{zone_label}{asset} — Panel cleaning: {'Completed' if done else 'Pending'}"
+                    )
                 clean_fig.add_trace(go.Scatter(
                     x=hover_x, y=hover_y, mode="markers",
                     marker=dict(size=6, color="rgba(0,0,0,0.01)"),
@@ -2696,7 +2702,7 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
             key=f"satellite_map_{plant.id}_{map_mode}_{'embedded' if embedded else 'standalone'}_{'dpv' if dpv_reference else 'ork'}_clean_{chart_instance}_{chart_token}",
         )
         if dpv_reference and map_mode == "panel":
-            st.caption("DPV panel layout • 366 registered solar tables • hover over a table to see its recorded status")
+            st.caption("DPV panel layout • 366 registered solar tables • Z6: 39 tables (3 × 13) • hover for recorded status")
         return
 
     assets = asset_list(plant, "Table")
@@ -3440,31 +3446,40 @@ def maintenance_cycle_plan(start_date, end_date, category, anchor_date=None):
 
 
 def _maintenance_site_plant_ids(db, plant):
-    """Return IDs belonging to this exact site, including its known legacy code aliases."""
-    code = str(getattr(plant, "code", "") or "").strip().upper()
-    name = str(getattr(plant, "name", "") or "").strip().upper().replace(" ", "")
+    """Return plant IDs for the same site without mixing similarly named plants."""
+    def normalize(value):
+        return re.sub(r"[^A-Z0-9]", "", str(value or "").upper())
+
+    code_key = normalize(getattr(plant, "code", ""))
     aliases_by_code = {
-        "HS1": {"HS1", "HRN", "HRN1", "HRN 1"},
-        "HRN": {"HS1", "HRN", "HRN1", "HRN 1"},
-        "HRN1": {"HS1", "HRN", "HRN1", "HRN 1"},
-        "HS2": {"HS2", "HRN2", "HRN 2"},
-        "HRN2": {"HS2", "HRN2", "HRN 2"},
-        "MTR": {"MTR", "MTR-I", "MTR-II"},
+        "HS1": {"HS1", "HRN", "HRN1", "HORANAI", "HORANA1"},
+        "HRN": {"HS1", "HRN", "HRN1", "HORANAI", "HORANA1"},
+        "HRN1": {"HS1", "HRN", "HRN1", "HORANAI", "HORANA1"},
+        "HS2": {"HS2", "HRN2", "HORANAII", "HORANA2"},
+        "HRN2": {"HS2", "HRN2", "HORANAII", "HORANA2"},
+        "MTR": {"MTR", "MTRI", "MTRII"},
+        "MTRI": {"MTR", "MTRI", "MTRII"},
+        "MTRII": {"MTR", "MTRI", "MTRII"},
     }
-    aliases = aliases_by_code.get(code)
+    aliases = aliases_by_code.get(code_key)
     if not aliases:
         return [plant.id]
+
+    # Generic labels HRN and MTR are valid code aliases, but cannot match
+    # names by substring because that would merge HRN 1 with HRN 2.
+    name_aliases = {alias for alias in aliases if alias not in {"HRN", "MTR"}}
     ids = {plant.id}
     for candidate in db.query(Plant).all():
-        candidate_code = str(candidate.code or "").strip().upper()
-        candidate_name = str(candidate.name or "").strip().upper().replace(" ", "")
+        candidate_code = normalize(candidate.code)
+        candidate_name = normalize(candidate.name)
         if candidate_code in aliases or any(
-            alias.replace(" ", "").replace("-", "") in candidate_name
-            for alias in aliases
+            candidate_name == alias
+            or candidate_name.startswith(alias + "SOLAR")
+            or candidate_name.startswith(alias + "HORANA")
+            for alias in name_aliases
         ):
             ids.add(candidate.id)
     return sorted(ids)
-
 
 def maintenance_cycle_progress(db, plant, start_date, end_date, category):
     """Return completed asset-cycle work, expected work, and complete cycles.
@@ -3618,7 +3633,7 @@ def _overview_target_label(done, total, target_days, unit):
 def _render_overview_card(title, icon, pct, done, total, target_text, map_renderer=None):
     st.markdown(
         f'<div class="overview-work-card"><div class="overview-work-title">{icon} {title}</div>'
-        f'<div class="overview-work-percent">{pct:.1f}%</div>'
+        f'<div class="overview-work-percent">{int(pct + 0.5)}%</div>'
         f'<div class="small-muted">{done} / {total} completed</div>'
         f'<div class="overview-work-target">{target_text}</div></div>',
         unsafe_allow_html=True,
@@ -4061,18 +4076,18 @@ def overview_page(db, user, plant):
     with panel_col:
         _render_overview_card(
             "Panel Cleaning", "", metrics["panel_pct"], metrics["panel_done"], metrics["panel_total"],
-            f"Fully completed cycles in selected range: {panel_cycles_done} / {panel_cycles_total}"
+            f"Completed cycles: {panel_cycles_done}/{panel_cycles_total}"
         )
         satellite_table_map_page(db, user, plant, embedded=True, task_date=end_date, show_metrics=False, map_mode="panel", period_status=True, include_weeding=True)
-        st.progress(max(0.0, min(1.0, float(metrics["panel_pct"]) / 100.0)), text=f"Panel cleaning • {metrics['panel_pct']:.1f}%")
+        st.progress(max(0.0, min(1.0, float(metrics["panel_pct"]) / 100.0)), text=f"Panel cleaning • {int(metrics['panel_pct'] + 0.5)}%")
 
     with grass_col:
         _render_overview_card(
             "Grass Cutting", "", metrics["grass_pct"], metrics["grass_done"], metrics["grass_total"],
-            f"Fully completed cycles in selected range: {grass_cycles_done} / {grass_cycles_total}"
+            f"Completed cycles: {grass_cycles_done}/{grass_cycles_total}"
         )
         satellite_table_map_page(db, user, plant, embedded=True, task_date=end_date, show_metrics=False, map_mode="grass", period_status=True, include_weeding=True)
-        st.progress(max(0.0, min(1.0, float(metrics["grass_pct"]) / 100.0)), text=f"Grass cutting • {metrics['grass_pct']:.1f}%")
+        st.progress(max(0.0, min(1.0, float(metrics["grass_pct"]) / 100.0)), text=f"Grass cutting • {int(metrics['grass_pct'] + 0.5)}%")
 
     with repair_col:
         all_repair_items = db.query(RepairItem).filter(
@@ -8076,8 +8091,10 @@ def answer_from_mdp_sop(
         )
     else:
         language_rule = (
-            "Write the entire answer in clear professional English. "
-            "Do not add Sinhala translations."
+            "Write in clear professional English. When the selected SOP provides a "
+            "bilingual heading or section, include the original Sinhala text together "
+            "with the complete English text. Preserve full sentences; do not truncate "
+            "or machine-translate source wording."
         )
 
     system_prompt = """
@@ -8179,7 +8196,7 @@ question, use a logical flow and do not omit relevant source-supported steps.
     # recent history above. Do not reuse the LangGraph MemorySaver thread here:
     # its retained messages could cause a selected option to repeat an old answer.
     generated = _solar_sop_llm_completion(
-        system_prompt, user_prompt, max_tokens=2200
+        system_prompt, user_prompt, max_tokens=(3600 if procedure_override else 2200)
     )
     if generated:
         reference_lines = [
@@ -9175,8 +9192,10 @@ def render_solar_sop_agent(selected_plant=None):
                             f"Summarize {procedure['number']} — {procedure['title']} using all pages of the selected SOP. "
                             "Cover every section and subsection present, including purpose, scope, prerequisites or PPE, "
                             "safety precautions, procedure steps, responsibilities, and checklist or records where present. "
-                            "Explain each relevant item clearly and preserve the SOP's order. Do not omit source-supported "
-                            "details or add unrelated headings."
+                            "Include the complete original English and Sinhala wording for bilingual sections. Explain "
+                            "each relevant item clearly and preserve the SOP's order. Do not omit source-supported "
+                            "details or add unrelated headings. End by inviting the user to explore sections with "
+                            "the options below."
                         )
                         response, _ = answer_from_mdp_sop(
                             initial_question,
@@ -9186,6 +9205,10 @@ def render_solar_sop_agent(selected_plant=None):
                             thread_id=st.session_state.solar_sop_thread_id,
                             procedure_override=procedure,
                         )
+                        if language == "English":
+                            response += "\n\nYou can explore more details using the options below."
+                        else:
+                            response += "\n\nපහත විකල්ප භාවිතයෙන් එක් එක් කොටස ගැන තවත් විස්තර දැනගත හැක."
                         # The answer itself starts with SOP Reference and contains
                         # the official SOP Title once; do not prepend a duplicate title.
                         st.session_state.solar_sop_chat_history.append(
