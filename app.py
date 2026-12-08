@@ -873,11 +873,13 @@ def status_map(db, plant_id, category, task_date):
 
 
 def status_map_for_period(db, plant_id, category, start_date, end_date):
-    """Return each asset's latest completed status, if any, inside the selected period."""
+    """Return each asset's latest completed status, if any, for this site and period."""
+    plant = db.query(Plant).filter(Plant.id == plant_id).first()
+    plant_ids = _maintenance_site_plant_ids(db, plant) if plant else [plant_id]
     rows = (
         db.query(MaintenanceRecord)
         .filter(
-            MaintenanceRecord.plant_id == plant_id,
+            MaintenanceRecord.plant_id.in_(plant_ids),
             MaintenanceRecord.category == category,
             MaintenanceRecord.task_date >= start_date,
             MaintenanceRecord.task_date <= end_date,
@@ -981,8 +983,10 @@ def grass_zone_completion_map(db, plant_id, zone_records, zone_trace_map, start_
     all_traces = [trace for traces in zone_trace_map.values() for trace in traces]
     trace_records = {}
     if all_traces:
+        plant = db.query(Plant).filter(Plant.id == plant_id).first()
+        plant_ids = _maintenance_site_plant_ids(db, plant) if plant else [plant_id]
         query = db.query(MaintenanceRecord).filter(
-            MaintenanceRecord.plant_id == plant_id,
+            MaintenanceRecord.plant_id.in_(plant_ids),
             MaintenanceRecord.category.in_(["Grass Cutting", "Weeding Grass Cutting"]),
             MaintenanceRecord.asset_id.in_(all_traces),
         )
@@ -2545,8 +2549,8 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                     dtext.append(f"{asset} — Grass cutting: {'Completed' if done else 'Pending'}")
                 clean_fig.add_trace(go.Scatter(
                     x=dx, y=dy, mode="markers+text",
-                    marker=dict(size=19, color=["#16a66a" if "Completed" in t else "#8b95a1" for t in dtext],
-                                line=dict(color="#ffffff", width=2)),
+                    marker=dict(size=19, color=["#16a66a" if "Completed" in t else "#e5484d" for t in dtext],
+                                line=dict(color="#07131f", width=1)),
                     text=[f"Z{i+1}" for i in range(len(dx))], textposition="middle center",
                     textfont=dict(size=9, color="#ffffff"), hovertext=dtext, hoverinfo="text",
                     showlegend=False))
@@ -2612,12 +2616,12 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                             y0=(1 - bottom) * img_height,
                             y1=(1 - top) * img_height,
                             line=dict(
-                                color="#16a66a" if done else "rgba(245,248,250,0.90)",
-                                width=1.0,
+                                color="#16a66a" if done else "#e5484d",
+                                width=0.8,
                             ),
-                            # Highlight completed tables; keep pending tables neutral.
-                            fillcolor=("rgba(22,166,106,0.68)" if done
-                                       else "rgba(245,248,250,0.10)"),
+                            # Each of the 366 tables is green when completed and red while pending.
+                            fillcolor=("rgba(22,166,106,0.60)" if done
+                                       else "rgba(229,72,77,0.48)"),
                             layer="above",
                         )
                 # One combined hover trace replaces hundreds of separate traces.
@@ -2691,6 +2695,8 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
             config={"displayModeBar": False},
             key=f"satellite_map_{plant.id}_{map_mode}_{'embedded' if embedded else 'standalone'}_{'dpv' if dpv_reference else 'ork'}_clean_{chart_instance}_{chart_token}",
         )
+        if dpv_reference and map_mode == "panel":
+            st.caption("DPV panel layout • 366 registered solar tables • hover over a table to see its recorded status")
         return
 
     assets = asset_list(plant, "Table")
@@ -3612,7 +3618,7 @@ def _overview_target_label(done, total, target_days, unit):
 def _render_overview_card(title, icon, pct, done, total, target_text, map_renderer=None):
     st.markdown(
         f'<div class="overview-work-card"><div class="overview-work-title">{icon} {title}</div>'
-        f'<div class="overview-work-percent">{pct:.0f}%</div>'
+        f'<div class="overview-work-percent">{pct:.1f}%</div>'
         f'<div class="small-muted">{done} / {total} completed</div>'
         f'<div class="overview-work-target">{target_text}</div></div>',
         unsafe_allow_html=True,
@@ -3973,21 +3979,15 @@ def overview_page(db, user, plant):
 
     records = filtered_records(db, plant.id, start_date, end_date, None, "All")
     metrics = dashboard_metrics(db, plant, records, start_date, end_date)
-    # Cycle completion and progress follow the overview's selected date range.
+    # Cycle totals follow the selected reporting period.
     cycle_start_date = start_date
     cycle_end_date = end_date
-    panel_done, panel_total, panel_cycles_done, panel_cycles_total = maintenance_cycle_progress(
+    panel_cycles_done, panel_cycles_total = maintenance_cycle_summary(
         db, plant, cycle_start_date, cycle_end_date, "Panel Cleaning"
     )
-    grass_done, grass_total, grass_cycles_done, grass_cycles_total = maintenance_cycle_progress(
+    grass_cycles_done, grass_cycles_total = maintenance_cycle_summary(
         db, plant, cycle_start_date, cycle_end_date, "Grass Cutting"
     )
-    metrics["panel_done"] = panel_done
-    metrics["panel_total"] = panel_total
-    metrics["panel_pct"] = round(panel_done / panel_total * 100, 1) if panel_total else 0
-    metrics["grass_done"] = grass_done
-    metrics["grass_total"] = grass_total
-    metrics["grass_pct"] = round(grass_done / grass_total * 100, 1) if grass_total else 0
 
     # Use each asset's latest saved record within the selected month, not only
     # a record saved on the month's final day.
@@ -3998,12 +3998,20 @@ def overview_page(db, user, plant):
     panel_records = dict(panel_records)
     for asset, rec in panel_weeding_records.items():
         current = panel_records.get(asset)
-        if current is None or (rec.task_date, rec.id) > (current.task_date, current.id):
+        current_done = bool(current and maintenance_record_completed(current, "Panel Cleaning"))
+        record_done = maintenance_record_completed(rec, "Panel Cleaning")
+        if current is None or record_done or (
+            not current_done and (rec.task_date, rec.id) > (current.task_date, current.id)
+        ):
             panel_records[asset] = rec
     grass_records = dict(grass_records)
     for asset, rec in grass_weeding_records.items():
         current = grass_records.get(asset)
-        if current is None or (rec.task_date, rec.id) > (current.task_date, current.id):
+        current_done = bool(current and maintenance_record_completed(current, "Grass Cutting"))
+        record_done = maintenance_record_completed(rec, "Grass Cutting")
+        if current is None or record_done or (
+            not current_done and (rec.task_date, rec.id) > (current.task_date, current.id)
+        ):
             grass_records[asset] = rec
     plant_identity = f"{plant.code} {plant.name}".upper().replace(" ", "")
     panel_total = 80 if ("HS1" in plant_identity or "HRN1" in plant_identity) else plant.table_count
@@ -4016,11 +4024,11 @@ def overview_page(db, user, plant):
     expected_zone_assets = set(asset_list(plant, "Zone"))
     panel_done = sum(
         1 for asset in expected_panel_assets
-        if asset in panel_records and panel_records[asset].status == "Completed"
+        if asset in panel_records and maintenance_record_completed(panel_records[asset], "Panel Cleaning")
     )
     grass_done = sum(
         1 for asset in expected_zone_assets
-        if asset in grass_records and grass_records[asset].status == "Completed"
+        if asset in grass_records and maintenance_record_completed(grass_records[asset], "Grass Cutting")
     )
     if "HS1" in plant_identity or "HRN1" in plant_identity:
         zone_trace_counts = [13, 12, 7, 7, 7, 7, 7, 7, 7, 6]
@@ -4053,18 +4061,18 @@ def overview_page(db, user, plant):
     with panel_col:
         _render_overview_card(
             "Panel Cleaning", "", metrics["panel_pct"], metrics["panel_done"], metrics["panel_total"],
-            f"Cycles completed for selected range: {panel_cycles_done} / {panel_cycles_total}"
+            f"Fully completed cycles in selected range: {panel_cycles_done} / {panel_cycles_total}"
         )
         satellite_table_map_page(db, user, plant, embedded=True, task_date=end_date, show_metrics=False, map_mode="panel", period_status=True, include_weeding=True)
-        st.progress(max(0.0, min(1.0, float(metrics["panel_pct"]) / 100.0)), text=f"Panel cleaning • {metrics['panel_pct']:.0f}%")
+        st.progress(max(0.0, min(1.0, float(metrics["panel_pct"]) / 100.0)), text=f"Panel cleaning • {metrics['panel_pct']:.1f}%")
 
     with grass_col:
         _render_overview_card(
             "Grass Cutting", "", metrics["grass_pct"], metrics["grass_done"], metrics["grass_total"],
-            f"Cycles completed for selected range: {grass_cycles_done} / {grass_cycles_total}"
+            f"Fully completed cycles in selected range: {grass_cycles_done} / {grass_cycles_total}"
         )
         satellite_table_map_page(db, user, plant, embedded=True, task_date=end_date, show_metrics=False, map_mode="grass", period_status=True, include_weeding=True)
-        st.progress(max(0.0, min(1.0, float(metrics["grass_pct"]) / 100.0)), text=f"Grass cutting • {metrics['grass_pct']:.0f}%")
+        st.progress(max(0.0, min(1.0, float(metrics["grass_pct"]) / 100.0)), text=f"Grass cutting • {metrics['grass_pct']:.1f}%")
 
     with repair_col:
         all_repair_items = db.query(RepairItem).filter(
@@ -8094,13 +8102,13 @@ REQUIRED ANSWER LAYOUT
    source's SOP Owner value, "Vidul Madampe SPP (MDP)", when it is present.
    Do not substitute the approval role for the SOP Owner.
 6. After the reference block, write **Relevant source details**.
-   Organize the answer under the source-supported headings below, retaining
-   the source's own subcategories and their details:
-   - **1. Purpose**
-   - **2. Scope**
-   - **3. Prerequisites** (include its subcategories where provided)
-   Include only headings that actually exist or are supported in the selected
-   SOP section. Do not invent missing headings or content.
+   For an SOP summary or overall question, cover every section and subsection
+   present in the selected SOP, in the source's order. This can include Purpose,
+   Scope, Prerequisites/Required PPE, Safety Precautions, Procedure and its
+   steps, Responsibilities, Checklist and Records, and other SOP-specific
+   headings. Summarize each relevant section clearly and completely, including
+   its subcategories. Include only sections supported by the selected SOP; do
+   not invent missing headings or content.
 7. Do not mention PDF page numbers, page ranges, page citations, or page labels
    anywhere in the answer.
 8. Do not add an extra title heading before or after the SOP Reference block.
@@ -9164,10 +9172,11 @@ def render_solar_sop_agent(selected_plant=None):
                         st.session_state.solar_sop_procedure_options = []
                         selected_pages = _solar_sop_pages_for_procedure(procedure, pages)
                         initial_question = (
-                            f"Summarize {procedure['number']} — {procedure['title']} for the user. "
-                            "Use only the selected SOP section. Give a concise overview of its purpose and "
-                            "main requirements and actions. Include only topics and details relevant to this SOP; "
-                            "do not add generic headings or unrelated responsibilities, checklists, or records."
+                            f"Summarize {procedure['number']} — {procedure['title']} using all pages of the selected SOP. "
+                            "Cover every section and subsection present, including purpose, scope, prerequisites or PPE, "
+                            "safety precautions, procedure steps, responsibilities, and checklist or records where present. "
+                            "Explain each relevant item clearly and preserve the SOP's order. Do not omit source-supported "
+                            "details or add unrelated headings."
                         )
                         response, _ = answer_from_mdp_sop(
                             initial_question,
@@ -9175,6 +9184,7 @@ def render_solar_sop_agent(selected_plant=None):
                             language,
                             history=st.session_state.solar_sop_chat_history,
                             thread_id=st.session_state.solar_sop_thread_id,
+                            procedure_override=procedure,
                         )
                         # The answer itself starts with SOP Reference and contains
                         # the official SOP Title once; do not prepend a duplicate title.
