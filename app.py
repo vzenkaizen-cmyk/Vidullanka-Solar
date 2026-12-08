@@ -3529,11 +3529,11 @@ def maintenance_cycle_progress(db, plant, start_date, end_date, category):
     for traces in zone_trace_map.values():
         valid_assets.update(asset_key(trace) for trace in traces)
     if not required:
-        return 0, 0
+        return 0, 0, 0, 0
 
     cycle_windows = maintenance_cycle_plan(start_date, end_date, category)
     if not cycle_windows:
-        return 0, 0
+        return 0, 0, 0, 0
 
     rows = (
         db.query(MaintenanceRecord)
@@ -8184,14 +8184,14 @@ question, use a logical flow and do not omit relevant source-supported steps.
             reference_lines.append(f"- **Checklist reference:** {checklist_reference}")
         if responsible:
             reference_lines.append(f"- **Responsible person/role:** {responsible}")
-        reference_block = "\\n".join(reference_lines)
+        reference_block = "\n".join(reference_lines)
 
         reference_heading = re.search(
-            r"(?im)^\\s*(?:#{1,6}\\s*)?(?:\\*\\*)?SOP Reference(?:\\*\\*)?\\s*$",
+            r"(?im)^\s*(?:#{1,6}\s*)?(?:\*\*)?SOP Reference(?:\*\*)?\s*$",
             generated,
         )
         details_heading = re.search(
-            r"(?im)^\\s*(?:#{1,6}\\s*)?(?:\\*\\*)?Relevant source details(?:\\*\\*)?\\s*$",
+            r"(?im)^\s*(?:#{1,6}\s*)?(?:\*\*)?Relevant source details(?:\*\*)?\s*$",
             generated,
         )
         if details_heading:
@@ -8199,7 +8199,7 @@ question, use a logical flow and do not omit relevant source-supported steps.
             generated = (
                 generated[:prefix_start]
                 + reference_block
-                + "\\n\\n"
+                + "\n\n"
                 + generated[details_heading.start():]
             )
         else:
