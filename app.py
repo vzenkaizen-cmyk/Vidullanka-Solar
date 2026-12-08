@@ -3956,9 +3956,8 @@ def overview_page(db, user, plant):
 
     records = filtered_records(db, plant.id, start_date, end_date, None, "All")
     metrics = dashboard_metrics(db, plant, records, start_date, end_date)
-    # Cycle totals use the full historical period through today, independent
-    # of the optional dashboard activity filter selected above.
-    cycle_start_date = date(2023, 1, 1)
+    # Show cycle completion for the current calendar year using saved maintenance records.
+    cycle_start_date = date(today.year, 1, 1)
     cycle_end_date = today
 
     # Use each asset's latest saved record within the selected month, not only
@@ -4028,7 +4027,7 @@ def overview_page(db, user, plant):
         )
         _render_overview_card(
             "Panel Cleaning", "", metrics["panel_pct"], metrics["panel_done"], metrics["panel_total"],
-            f"Cycles completed: {panel_cycles_done} / {panel_cycles_total}"
+            f"Cycles completed in {today.year}: {panel_cycles_done} / {panel_cycles_total}"
         )
         satellite_table_map_page(db, user, plant, embedded=True, task_date=end_date, show_metrics=False, map_mode="panel", period_status=True, include_weeding=True)
         st.progress(max(0.0, min(1.0, float(metrics["panel_pct"]) / 100.0)), text=f"Panel cleaning • {metrics['panel_pct']:.0f}%")
@@ -4039,7 +4038,7 @@ def overview_page(db, user, plant):
         )
         _render_overview_card(
             "Grass Cutting", "", metrics["grass_pct"], metrics["grass_done"], metrics["grass_total"],
-            f"Cycles completed: {grass_cycles_done} / {grass_cycles_total}"
+            f"Cycles completed in {today.year}: {grass_cycles_done} / {grass_cycles_total}"
         )
         satellite_table_map_page(db, user, plant, embedded=True, task_date=end_date, show_metrics=False, map_mode="grass", period_status=True, include_weeding=True)
         st.progress(max(0.0, min(1.0, float(metrics["grass_pct"]) / 100.0)), text=f"Grass cutting • {metrics['grass_pct']:.0f}%")
@@ -7980,7 +7979,7 @@ def answer_from_mdp_sop(question, pages, language="English", history=None, threa
     # When the user has selected a procedure, use the exact official metadata
     # from the MDP SOP index rather than a nearby subsection heading.
     first_page = min(
-        (int(item.get("page") or 0) for item in (pages or []) if item.get("page")),
+        (int(item.get("page") or 0) for item in (page_context or []) if item.get("page")),
         default=0,
     )
     selected_index_entry = next(
@@ -8589,7 +8588,14 @@ def _solar_sop_match_procedures(keyword, pages):
         return with_source_titles([item for item in _solar_sop_procedure_catalog() if item["number"].endswith("SOP-003")])
     if "shutdown" in query or "shut down" in query:
         return with_source_titles([item for item in _solar_sop_procedure_catalog() if item["number"].endswith("SOP-013")])
-    if "inspection" in query or "inspections" in query:
+    inspection_subjects = (
+        "inverter", "panel", "solar module", "cable", "mdb", "switchyard",
+        "generator", "diesel", "air conditioning", "a/c",
+    )
+    if (
+        ("inspection" in query or "inspections" in query)
+        and not any(subject in query for subject in inspection_subjects)
+    ):
         return with_source_titles([
             item for item in _solar_sop_procedure_catalog()
             if 5 <= int(item["number"].split("-")[-1]) <= 12
@@ -9026,14 +9032,20 @@ def render_solar_sop_agent(selected_plant=None):
                                 or any(marker in clean_question for marker in ("කෙසේද", "කුමක්ද", "ඇයි", "ද?"))
                             )
                             if is_question:
+                                question_procedures = _solar_sop_match_procedures(clean_question, pages)
+                                relevant_procedure = question_procedures[0] if question_procedures else None
+                                relevant_pages = (
+                                    _solar_sop_pages_for_procedure(relevant_procedure, pages)
+                                    if relevant_procedure else pages
+                                )
                                 response, _ = answer_from_mdp_sop(
                                     (
-                                        "Answer using relevant information across the full MDP Solar SOP. "
-                                        "Search all procedures and sections, combine relevant source details, "
-                                        "and do not limit the answer to one procedure. Question: "
+                                        "Answer the user's question from the most relevant MDP SOP procedure. "
+                                        "Use the provided SOP source only and cite its exact indexed SOP number "
+                                        "and title. Do not use a neighboring SOP's title or details. Question: "
                                         f"{clean_question}"
                                     ),
-                                    pages,
+                                    relevant_pages,
                                     answer_language,
                                     history=st.session_state.solar_sop_chat_history,
                                     thread_id=st.session_state.solar_sop_thread_id,
