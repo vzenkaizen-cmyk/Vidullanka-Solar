@@ -8988,8 +8988,17 @@ def render_solar_sop_agent(selected_plant=None):
                     selected_procedure = st.session_state.get("solar_sop_selected_procedure")
 
                     if selected_procedure is None:
-                        # Stage 1: treat the first entry as a keyword and find matching SOPs.
-                        options = _solar_sop_match_procedures(clean_question, pages)
+                        # Natural-language questions should search the full SOP directly.
+                        is_question = (
+                            "?" in clean_question
+                            or re.search(
+                                r"(?i)^\s*(?:what|how|why|when|where|who|which|can|could|does|do|is|are|tell me|explain)\b",
+                                clean_question,
+                            ) is not None
+                            or any(marker in clean_question for marker in ("කෙසේද", "කුමක්ද", "ඇයි", "ද?"))
+                        )
+                        # Stage 1: keywords find matching procedures; full questions use all SOP pages.
+                        options = [] if is_question else _solar_sop_match_procedures(clean_question, pages)
                         st.session_state.solar_sop_procedure_options = options
                         st.session_state.solar_sop_topic_context = clean_question
                         st.session_state.solar_sop_last_question = clean_question
