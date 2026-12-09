@@ -8829,20 +8829,39 @@ def _solar_sop_followup_options(procedure, pages, language="English"):
          ("පිරික්සුම් ලැයිස්තුව සහ වාර්තා", "Show the checklist and records guidance in the selected SOP.")),
     ]
 
+    section_prefix = r"(?:\d+(?:\.\d+)*[\).]?\s*)?"
     section_headings = [
-        r"^\s*Purpose(?:\s*/[^\n]+)?\s*$",
-        r"^\s*Scope(?:\s*/[^\n]+)?\s*$",
-        r"^\s*(?:Required\s+PPE|Prerequisites\s+and\s+PPE)(?:\s*/[^\n]+)?\s*$",
-        r"^\s*Responsibilities(?:\s*/[^\n]+)?\s*$",
-        r"^\s*Safety\s+Precautions(?:\s*/[^\n]+)?\s*$",
-        r"^\s*Procedure(?:\s*/[^\n]+)?\s*$",
-        r"^\s*(?:Checklist\s+and\s+records|Quick\s+Guide\s+for\s+Completing[^\n]*)(?:\s*/[^\n]+)?\s*$",
+        r"^\s*" + section_prefix + r"Purpose(?:\s*/[^\n]+)?\s*$",
+        r"^\s*" + section_prefix + r"Scope(?:\s*/[^\n]+)?\s*$",
+        r"^\s*" + section_prefix + r"(?:Required\s+PPE|Prerequisites\s+and\s+PPE)(?:\s*/[^\n]+)?\s*$",
+        r"^\s*" + section_prefix + r"(?:(?:Function|Location)(?:-wise)?\s+)?Responsibilities(?:\s*/[^\n]+)?\s*$",
+        r"^\s*" + section_prefix + r"Safety\s+Precautions(?:\s*/[^\n]+)?\s*$",
+        r"^\s*" + section_prefix + r"Procedure(?:\s*/[^\n]+)?\s*$",
+        r"^\s*" + section_prefix + r"(?:Checklist\s+and\s+records|Quick\s+Guide\s+for\s+Completing[^\n]*)(?:\s*/[^\n]+)?\s*$",
     ]
 
     options = []
     for index, (_, english_option, sinhala_option) in enumerate(candidates):
         if has_section(section_headings[index]):
             options.append(english_option if language == "English" else sinhala_option)
+
+    # Responsibility SOPs sometimes title the section "Location Responsibilities"
+    # or "Function Responsibilities" instead of using the standalone heading.
+    title = (procedure.get("title") or "").casefold()
+    if "responsib" in title and not any("Responsibilities" in option or "වගකීම්" in option for option in options):
+        options.append(
+            ("Responsibilities", "Who is responsible and what are their duties?")
+            if language == "English"
+            else ("වගකීම්", "Who is responsible and what are their duties?")
+        )
+    if procedure.get("checklist") and not any(
+        "Checklist" in option or "පිරික්සුම්" in option for option in options
+    ):
+        options.append(
+            ("Checklist and records", "Show the checklist and records guidance in the selected SOP.")
+            if language == "English"
+            else ("පිරික්සුම් ලැයිස්තුව සහ වාර්තා", "Show the checklist and records guidance in the selected SOP.")
+        )
     return options
 
 
@@ -8857,14 +8876,15 @@ def _solar_sop_extract_exact_section(procedure, pages, section, language="Englis
             source_parts.append(body)
     source = "\n".join(source_parts)
 
+    heading_prefix = r"(?:\d+(?:\.\d+)*[\).]?\s*)?"
     headings = {
-        "purpose": r"Purpose\s*(?:/\s*[^\n]+)?",
-        "scope": r"Scope\s*(?:/\s*[^\n]+)?",
-        "ppe": r"(?:Required\s+PPE|Prerequisites\s+and\s+PPE)\s*(?:/\s*[^\n]+)?",
-        "safety": r"Safety\s+Precautions\s*(?:/\s*[^\n]+)?",
-        "procedure": r"Procedure\s*(?:/\s*[^\n]+)?",
-        "responsibilities": r"(?:Function-wise\s+|Location-wise\s+)?Responsibilities\s*(?:/\s*[^\n]+)?",
-        "checklist": r"(?:Checklist(?:\s+and\s+records)?|Quick\s+Guide\s+for\s+Completing[^\n]*)\s*(?:/\s*[^\n]+)?",
+        "purpose": heading_prefix + r"Purpose\s*(?:/\s*[^\n]+)?",
+        "scope": heading_prefix + r"Scope\s*(?:/\s*[^\n]+)?",
+        "ppe": heading_prefix + r"(?:Required\s+PPE|Prerequisites\s+and\s+PPE)\s*(?:/\s*[^\n]+)?",
+        "safety": heading_prefix + r"Safety\s+Precautions\s*(?:/\s*[^\n]+)?",
+        "procedure": heading_prefix + r"Procedure\s*(?:/\s*[^\n]+)?",
+        "responsibilities": heading_prefix + r"(?:(?:Function|Location)(?:-wise)?\s+)?Responsibilities\s*(?:/\s*[^\n]+)?",
+        "checklist": heading_prefix + r"(?:Checklist(?:\s+and\s+records)?|Quick\s+Guide\s+for\s+Completing[^\n]*)\s*(?:/\s*[^\n]+)?",
     }
     next_headings = {
         "purpose": ["scope", "ppe", "safety", "procedure"],
@@ -8884,16 +8904,22 @@ def _solar_sop_extract_exact_section(procedure, pages, section, language="Englis
     if not start_match:
         # PDF text extraction may keep the bilingual heading and its first line together.
         start_match = re.search(r"(?im)^\s*" + heading + r"\s*\n", source)
-    if not start_match:
-        return None
-    start = start_match.start()
-    end = len(source)
-    for next_key, next_heading in headings.items():
-        if next_key == key:
-            continue
-        next_match = re.search(r"(?im)^\s*" + next_heading + r"\s*$", source[start_match.end():])
-        if next_match:
-            end = min(end, start_match.end() + next_match.start())
+    if not start_match and key == "responsibilities" and "responsib" in (
+        procedure.get("title") or ""
+    ).casefold():
+        start = 0
+        end = len(source)
+    else:
+        if not start_match:
+            return None
+        start = start_match.start()
+        end = len(source)
+        for next_key, next_heading in headings.items():
+            if next_key == key:
+                continue
+            next_match = re.search(r"(?im)^\s*" + next_heading + r"\s*$", source[start_match.end():])
+            if next_match:
+                end = min(end, start_match.end() + next_match.start())
     extracted = source[start:end].strip()
     # Strip running page furniture only; keep the actual source wording and bilingual text.
     extracted = re.sub(r"(?m)^\s*VIDULLANKA PLC\s*\d+\s*$", "", extracted)
