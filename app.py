@@ -2406,7 +2406,14 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
         merged = dict(primary)
         for asset, record in weeding.items():
             existing = merged.get(asset)
-            if existing is None or (record.task_date, record.id) > (existing.task_date, existing.id):
+            existing_done = bool(
+                existing and maintenance_record_completed(existing, primary_category)
+            )
+            record_done = maintenance_record_completed(record, primary_category)
+            if existing is None or record_done or (
+                not existing_done
+                and (record.task_date, record.id) > (existing.task_date, existing.id)
+            ):
                 merged[asset] = record
         return merged
 
