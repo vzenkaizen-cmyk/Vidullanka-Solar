@@ -2435,6 +2435,8 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
         plant_code = "HRN1"
     elif "HRN 2" in plant_identity or "HRN2" in plant_identity or "HS2" in plant_identity:
         plant_code = "HRN2"
+    elif "MTR" in plant_identity or "MATARA" in plant_identity:
+        plant_code = "MTR"
     satellite_files = {
         "HS1": "HRN1.jpg",
         "HRN1": "HRN1.jpg",
@@ -2785,27 +2787,27 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
         # Counts are read directly from the supplied sketch. The first bank is
         # a true 11-row x 5-column grid (55 cells), not 55 full-width stripes.
         block_specs = [
-            (.035, .135, .485, .335, "grid55"),  # 11 rows x 5 columns
+            (.120, .150, .485, .335, "grid55"),  # 11 rows x 5 columns, inside west boundary
             (.500, .170, .585, .300, "y"),       # 9 rows
             (.610, .200, .700, .380, "y"),       # 11 rows
             (.715, .200, .785, .285, "y"),       # 5 rows
-            (.800, .200, .895, .380, "y"),       # 11 rows
-            (.905, .200, .985, .380, "y"),       # 11 rows
-            (.925, .405, .985, .535, "y"),       # 8 rows
-            (.025, .510, .115, .565, "y"),       # 2 rows
+            (.795, .200, .845, .380, "y"),       # 11 rows
+            (.845, .200, .890, .380, "y"),       # 11 rows, inside east boundary
+            (.780, .405, .845, .490, "y"),       # 8 rows, inside east boundary
+            (.100, .510, .180, .565, "y"),       # 2 rows, inside west boundary
             (.145, .500, .220, .660, "y"),       # 11 rows
             (.245, .500, .320, .660, "y"),       # 11 rows
             (.345, .500, .420, .660, "y"),       # 11 rows
-            (.435, .500, .500, .610, "y"),       # 7 rows
-            (.515, .500, .575, .610, "y"),       # 7 rows
-            (.590, .500, .650, .610, "y"),       # 7 rows
-            (.665, .500, .725, .610, "y"),       # 7 rows
-            (.740, .500, .800, .590, "y"),       # 5 rows
-            (.810, .500, .870, .590, "y"),       # 5 rows
-            (.880, .500, .940, .590, "y"),       # 5 rows
+            (.435, .500, .490, .610, "y"),       # 7 rows
+            (.490, .500, .545, .610, "y"),       # 7 rows
+            (.545, .500, .600, .610, "y"),       # 7 rows
+            (.600, .500, .655, .610, "y"),       # 7 rows
+            (.655, .500, .710, .590, "y"),       # 5 rows
+            (.710, .500, .765, .590, "y"),       # 5 rows
+            (.765, .500, .820, .590, "y"),       # 5 rows, within the marked field
             (.150, .720, .245, .900, "y"),       # 9 rows
-            (.270, .720, .365, .940, "y"),       # 11 rows
-            (.390, .720, .470, .985, "y"),       # 12 rows
+            (.270, .720, .365, .900, "y"),       # 11 rows
+            (.390, .720, .470, .930, "y"),       # 12 rows
         ]
     elif plant_code == "MTR":
         # MTR panel-cleaning footprints follow the hand-drawn plan and the
@@ -8676,7 +8678,7 @@ def _solar_sop_match_procedures(keyword, pages):
         token for token in re.findall(r"[a-z0-9]+", query)
         if len(token) > 1 and token not in {
             "the", "and", "for", "what", "how", "about", "procedure",
-            "procedures", "sop", "mdp", "solar", "plant", "inspection",
+            "procedures", "process", "sop", "mdp", "solar", "plant", "inspection",
         }
     }
     if re.search(r"a\s*/\s*c|air[- ]conditioning|\bac\b", query):
@@ -8718,6 +8720,26 @@ def _solar_sop_match_procedures(keyword, pages):
             body = (item.get("text") or "").strip()
             if body:
                 page_bodies[int(page_no)].append(body)
+
+    safety_intent = re.search(
+        r"\b(?:safety|safe|hazard|precaution|risk|ppe)\b", query
+    )
+    safety_subjects = (
+        "inverter", "panel", "cable", "mdb", "switchyard", "generator",
+        "diesel", "air conditioning", "a/c", "inventory", "stock", "startup",
+        "start-up", "lockout", "tagout", "transformer", "switch",
+    )
+    if safety_intent and not any(subject in query for subject in safety_subjects):
+        safety_procedures = []
+        for procedure in _solar_sop_procedure_catalog():
+            body = " ".join(
+                " ".join(page_bodies.get(page_no, []))
+                for page_no in range(procedure["start"], procedure["end"] + 1)
+            )
+            if re.search(r"\b(?:Safety\s+Precautions|PPE|hazard|risk assessment)\b", body, re.IGNORECASE):
+                safety_procedures.append(procedure)
+        if safety_procedures:
+            return with_source_titles(safety_procedures[:5])
 
     results = []
     for procedure in _solar_sop_procedure_catalog():
@@ -8908,6 +8930,21 @@ def _solar_sop_answer_purpose_scope(procedure, pages, language="English"):
     )
 
 
+def _solar_sop_is_section_followup(question):
+    """Keep explicit section requests inside the selected SOP context."""
+    normalized = (question or "").casefold()
+    section_patterns = (
+        r"\bpurpose\b",
+        r"\bscope\b",
+        r"\b(?:required\s+)?ppe\b",
+        r"\bsafety\s+precautions\b",
+        r"\bresponsibilities\b",
+        r"\bprocedure\b",
+        r"\bchecklist(?:\s+and\s+records)?\b",
+    )
+    return any(re.search(pattern, normalized) for pattern in section_patterns)
+
+
 def render_solar_sop_agent(selected_plant=None):
     """Guided English/Sinhala SOP chat with topic shortcuts and follow-up choices."""
     defaults = {
@@ -9094,6 +9131,11 @@ def render_solar_sop_agent(selected_plant=None):
                     st.session_state.solar_sop_selected_procedure = None
                 else:
                     selected_procedure = st.session_state.get("solar_sop_selected_procedure")
+                    if selected_procedure and not _solar_sop_is_section_followup(clean_question):
+                        # A new topic must search all SOPs instead of inheriting
+                        # an unrelated procedure selected earlier in the chat.
+                        st.session_state.solar_sop_selected_procedure = None
+                        selected_procedure = None
 
                     if selected_procedure is None:
                         # Natural-language questions should search the full SOP directly.
