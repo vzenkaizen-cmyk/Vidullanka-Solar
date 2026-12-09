@@ -8829,6 +8829,30 @@ def _solar_sop_followup_options(procedure, pages, language="English"):
          ("පිරික්සුම් ලැයිස්තුව සහ වාර්තා", "Show the checklist and records guidance in the selected SOP.")),
     ]
 
+    procedure_number = (procedure.get("number") or procedure.get("sop_no") or "").upper()
+    special_sections = {
+        "VLL/MDP/SOP-001": [
+            ("Purpose", "purpose", "Show the exact Purpose section from the selected SOP.", "අරමුණ"),
+            ("Scope", "scope", "Show the exact Scope section from the selected SOP.", "විෂය පථය"),
+            ("Prerequisites", "prerequisites", "Show the exact Prerequisites section from the selected SOP.", "පූර්ව අවශ්‍යතා"),
+            ("Responsibilities", "responsibilities", "Show the exact Responsibilities section from the selected SOP.", "වගකීම්"),
+            ("Functions/Systems & Relevant persons with Designations", "functions_systems", "Show the Functions/Systems and relevant persons with designations section from the selected SOP.", "කාර්යයන්/පද්ධති සහ අදාළ තනතුරු"),
+            ("References", "references", "Show the References section from the selected SOP.", "යොමු"),
+            ("Note", "note", "Show the Note section from the selected SOP.", "සටහන"),
+        ],
+        "VLL/MDP/SOP-002": [
+            ("Responsibilities", "responsibilities", "Show the exact Responsibilities section from the selected SOP.", "වගකීම්"),
+            ("Locations & Relevant persons with Designations", "locations", "Show the Locations and relevant persons with designations section from the selected SOP.", "ස්ථාන සහ අදාළ තනතුරු"),
+            ("References", "references", "Show the References section from the selected SOP.", "යොමු"),
+            ("Note", "note", "Show the Note section from the selected SOP.", "සටහන"),
+        ],
+    }
+    if procedure_number in special_sections:
+        return [
+            (label, question) if language == "English" else (localized_label, question)
+            for label, _section_key, question, localized_label in special_sections[procedure_number]
+        ]
+
     section_prefix = r"(?:\d+(?:\.\d+)*[\).]?\s*)?"
     section_headings = [
         r"^\s*" + section_prefix + r"Purpose(?:\s*/[^\n]+)?\s*$",
@@ -8883,16 +8907,31 @@ def _solar_sop_extract_exact_section(procedure, pages, section, language="Englis
         "ppe": heading_prefix + r"(?:Required\s+PPE|Prerequisites\s+and\s+PPE)\s*(?:/\s*[^\n]+)?",
         "safety": heading_prefix + r"Safety\s+Precautions\s*(?:/\s*[^\n]+)?",
         "procedure": heading_prefix + r"Procedure\s*(?:/\s*[^\n]+)?",
-        "responsibilities": heading_prefix + r"(?:(?:Function|Location)(?:-wise)?\s+)?Responsibilities\s*(?:/\s*[^\n]+)?",
+        "responsibilities": heading_prefix + r"Responsibilities(?:\s*/\s*[^\n]+|\s*[-–]\s*[^\n]+)?",
+        "prerequisites": heading_prefix + r"Prerequisites(?:\s*/\s*[^\n]+|\s*[-–]\s*[^\n]+)?",
+        "functions_systems": heading_prefix + r"Functions\s*[\\/]\s*Systems\s*&\s*Relevant\s+persons\s+with\s+Designations(?:\s*[-–/]\s*[^\n]+)?",
+        "locations": heading_prefix + r"Locations\s*&\s*Relevant\s+persons\s+with\s+Designations(?:\s*[-–/]\s*[^\n]+)?",
+        "references": heading_prefix + r"References(?:\s*/\s*[^\n]+|\s*[-–]\s*[^\n]+)?",
+        "note": heading_prefix + r"Note(?:\s*/\s*[^\n]+|\s*[-–]\s*[^\n]+)?",
         "checklist": heading_prefix + r"(?:Checklist(?:\s+and\s+records)?|Quick\s+Guide\s+for\s+Completing[^\n]*)\s*(?:/\s*[^\n]+)?",
     }
     next_headings = {
-        "purpose": ["scope", "ppe", "safety", "procedure"],
-        "scope": ["ppe", "safety", "procedure"],
+        "purpose": ["scope", "prerequisites", "ppe", "safety", "procedure"],
+        "scope": ["prerequisites", "ppe", "safety", "procedure"],
+        "prerequisites": ["responsibilities", "functions_systems", "locations", "references", "note"],
+        "functions_systems": ["references", "note"],
+        "locations": ["references", "note"],
+        "references": ["note"],
+        "note": [],
         "ppe": ["safety", "procedure"],
         "safety": ["procedure"],
         "procedure": ["checklist"],
-        "responsibilities": ["safety", "procedure", "checklist"],
+        "responsibilities": ["prerequisites", "functions_systems", "locations", "references", "note", "safety", "procedure", "checklist"],
+        "prerequisites": ["responsibilities", "functions_systems", "locations", "references", "note", "safety", "procedure", "checklist"],
+        "functions_systems": ["references", "note", "safety", "procedure", "checklist"],
+        "locations": ["references", "note", "safety", "procedure", "checklist"],
+        "references": ["note"],
+        "note": [],
         "checklist": [],
     }
     key = section.casefold()
@@ -8936,6 +8975,11 @@ def _solar_sop_extract_exact_section(procedure, pages, section, language="Englis
         "safety": ("Safety Precautions", "ආරක්ෂක පූර්වෝපායන්"),
         "procedure": ("Procedure", "ක්‍රියා පටිපාටිය"),
         "responsibilities": ("Responsibilities", "වගකීම්"),
+        "prerequisites": ("Prerequisites", "පූර්ව අවශ්‍යතා"),
+        "functions_systems": ("Functions/Systems & Relevant persons with Designations", "කාර්යයන්/පද්ධති සහ අදාළ තනතුරු"),
+        "locations": ("Locations & Relevant persons with Designations", "ස්ථාන සහ අදාළ තනතුරු"),
+        "references": ("References", "යොමු"),
+        "note": ("Note", "සටහන"),
         "checklist": ("Checklist and records", "පිරික්සුම් ලැයිස්තුව සහ වාර්තා"),
     }
     english_label, sinhala_label = labels[key]
@@ -9373,6 +9417,13 @@ def render_solar_sop_agent(selected_plant=None):
                                 "Safety Precautions": "safety", "ආරක්ෂක පූර්වෝපායන්": "safety",
                                 "Procedure": "procedure", "ක්‍රියා පටිපාටිය": "procedure",
                                 "Responsibilities": "responsibilities", "වගකීම්": "responsibilities",
+                                "Prerequisites": "prerequisites", "පූර්ව අවශ්‍යතා": "prerequisites",
+                                "Functions/Systems & Relevant persons with Designations": "functions_systems",
+                                "කාර්යයන්/පද්ධති සහ අදාළ තනතුරු": "functions_systems",
+                                "Locations & Relevant persons with Designations": "locations",
+                                "ස්ථාන සහ අදාළ තනතුරු": "locations",
+                                "References": "references", "යොමු": "references",
+                                "Note": "note", "සටහන": "note",
                                 "Checklist and records": "checklist",
                                 "පිරික්සුම් ලැයිස්තුව සහ වාර්තා": "checklist",
                             }
