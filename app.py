@@ -3622,8 +3622,11 @@ def maintenance_cycle_progress(db, plant, start_date, end_date, category):
                     completed_entries.add((f"legacy-{idx}", zone_key))
 
     completed_entry_count = len(completed_entries)
+    # Apply the same completed-entry ratio to both categories:
+    # one entry per registered table for panels, or per registered zone for grass.
+    entries_per_cycle = len(required)
     completed_cycles = min(
-        completed_entry_count // len(required),
+        completed_entry_count // entries_per_cycle,
         len(cycle_windows),
     )
     total_asset_cycles = len(required) * len(cycle_windows)
@@ -9095,8 +9098,8 @@ def render_solar_sop_agent(selected_plant=None):
                             ) is not None
                             or any(marker in clean_question for marker in ("කෙසේද", "කුමක්ද", "ඇයි", "ද?"))
                         )
-                        # Stage 1: keywords find matching procedures; full questions use all SOP pages.
-                        options = [] if is_question else _solar_sop_match_procedures(clean_question, pages)
+                        # Stage 1: match keywords and natural-language questions to relevant SOPs.
+                        options = _solar_sop_match_procedures(clean_question, pages)
                         st.session_state.solar_sop_procedure_options = options
                         st.session_state.solar_sop_topic_context = clean_question
                         st.session_state.solar_sop_last_question = clean_question
