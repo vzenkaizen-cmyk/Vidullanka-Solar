@@ -3482,11 +3482,10 @@ def _maintenance_site_plant_ids(db, plant):
     return sorted(ids)
 
 def maintenance_cycle_progress(db, plant, start_date, end_date, category):
-    """Return completed asset-cycle work, expected work, and complete cycles.
+    """Count completed asset entries in the selected range as full equivalent cycles.
 
-    Each asset is counted at most once in each calendar window, based on saved
-    maintenance records. A cycle is complete only when every registered
-    table/zone is represented as completed in that same window.
+    One panel-cleaning cycle equals one completed entry for every registered table.
+    One grass-cutting cycle equals one completed entry for every registered zone.
     """
     if category not in ("Panel Cleaning", "Grass Cutting") or start_date > end_date:
         return 0, 0, 0, 0
@@ -3546,9 +3545,6 @@ def maintenance_cycle_progress(db, plant, start_date, end_date, category):
         )
 
     required = {asset_key(asset) for asset in expected_assets}
-    valid_assets = set(required)
-    for traces in zone_trace_map.values():
-        valid_assets.update(asset_key(trace) for trace in traces)
     if not required:
         return 0, 0, 0, 0
 
@@ -3568,51 +3564,73 @@ def maintenance_cycle_progress(db, plant, start_date, end_date, category):
         .all()
     )
 
-    completed_by_date = {}
+    # Each completed asset entry counts once; repeat cleanings/cuttings of the
+    # same table or zone are separate entries within the selected date range.
+    completed_entries = set()
+    direct_zone_entries_by_window = [set() for _ in cycle_windows]
+    legacy_tables_by_window = [set() for _ in cycle_windows]
+
+    def window_index(task_date):
+        return next(
+            (idx for idx, (window_start, window_end) in enumerate(cycle_windows)
+             if window_start <= task_date <= window_end),
+            None,
+        )
+
     for row in rows:
-        day_assets = completed_by_date.setdefault(row.task_date, set())
+        idx = window_index(row.task_date)
+        if idx is None:
+            continue
+        row_assets = set()
         row_asset = asset_key(row.asset_id)
-        if maintenance_record_completed(row, category) and row_asset in valid_assets:
-            day_assets.add(row_asset)
+        if maintenance_record_completed(row, category) and row_asset in required:
+            row_assets.add(row_asset)
 
         details = parse_details(row)
         table_checks = details.get("table_checks", {}) if isinstance(details, dict) else {}
         if isinstance(table_checks, dict):
-            for table_id, check_value in table_checks.items():
-                table_asset = asset_key(table_id)
-                if is_completed(check_value) and table_asset in valid_assets:
-                    day_assets.add(table_asset)
+            for checked_asset, check_value in table_checks.items():
+                normalized_asset = asset_key(checked_asset)
+                if is_completed(check_value) and normalized_asset in required:
+                    row_assets.add(normalized_asset)
+                if (
+                    not is_panel and is_hrn1 and normalized_asset.startswith("T-")
+                    and is_completed(check_value)
+                ):
+                    legacy_tables_by_window[idx].add(normalized_asset)
 
-    completed_asset_cycles = 0
-    completed_cycles = 0
-    for window_start, window_end in cycle_windows:
-        window_assets = set()
-        window_tables = set()
-        for record_date, assets in completed_by_date.items():
-            if window_start <= record_date <= window_end:
-                window_assets.update(assets)
-                window_tables.update(asset for asset in assets if asset.startswith("T-"))
+        for asset in row_assets:
+            completed_entries.add((row.id, asset))
+            if not is_panel and asset.startswith("Z-"):
+                direct_zone_entries_by_window[idx].add(asset)
 
-        if is_panel:
-            completed_cycle_assets = window_assets.intersection(required)
-        else:
-            completed_zones = {asset for asset in window_assets if asset.startswith("Z-")}
-            # HRN 1 legacy records may store grass cutting at table level.
-            if is_hrn1:
-                for zone, traces in zone_trace_map.items():
-                    if {asset_key(trace) for trace in traces}.issubset(window_tables):
-                        completed_zones.add(asset_key(zone))
-            completed_cycle_assets = completed_zones.intersection(required)
+        # Older HRN1 grass records store each checked table as the record asset.
+        if not is_panel and is_hrn1 and row_asset.startswith("T-"):
+            if maintenance_record_completed(row, category):
+                legacy_tables_by_window[idx].add(row_asset)
 
-        completed_asset_cycles += len(completed_cycle_assets)
-        if required.issubset(completed_cycle_assets):
-            completed_cycles += 1
+    # Translate legacy HRN1 table-level grass records into one completed zone
+    # entry per window, while avoiding double-counting a zone-level record.
+    if not is_panel and is_hrn1:
+        for idx, table_assets in enumerate(legacy_tables_by_window):
+            for zone, traces in zone_trace_map.items():
+                zone_key = asset_key(zone)
+                if (
+                    zone_key not in direct_zone_entries_by_window[idx]
+                    and {asset_key(trace) for trace in traces}.issubset(table_assets)
+                ):
+                    completed_entries.add((f"legacy-{idx}", zone_key))
 
+    completed_entry_count = len(completed_entries)
+    completed_cycles = min(
+        completed_entry_count // len(required),
+        len(cycle_windows),
+    )
     total_asset_cycles = len(required) * len(cycle_windows)
-    return completed_asset_cycles, total_asset_cycles, completed_cycles, len(cycle_windows)
+    return completed_entry_count, total_asset_cycles, completed_cycles, len(cycle_windows)
 
 def maintenance_cycle_summary(db, plant, start_date, end_date, category):
-    """Return only the count of completely covered cycles."""
+    """Return completed equivalent cycles and the cycle slots in the selected range."""
     _, _, completed_cycles, total_cycles = maintenance_cycle_progress(
         db, plant, start_date, end_date, category
     )
@@ -4444,7 +4462,7 @@ def weeding_task_page(db, user, plant, category, asset_type, title, icon):
             saved_workers = [name.strip() for name in saved_names.split(",") if name.strip() and name.strip().upper() != "R"]
             choices = list(dict.fromkeys(saved_workers + worker_options))
             with cols[i % 5]:
-                st.markdown(f"**{asset}**  \\n{'🟢 Completed' if done else '🔴 Pending'}")
+                st.markdown(f"**{asset}**  \n{'🟢 Completed' if done else '🔴 Pending'}")
                 selected_workers = st.multiselect(
                     "Workers / Supervisors", choices,
                     default=[name for name in saved_workers if name in choices],
@@ -7413,7 +7431,7 @@ def load_mdp_sop_pages():
                 # The Sinhala font mapping in this PDF is extracted incorrectly
                 # by pypdf. Preserve the English source text, but omit corrupted
                 # Sinhala OCR strings and add the reviewed Sinhala wording below.
-                paragraph = "\\n".join(
+                paragraph = "\n".join(
                     line for line in paragraph.splitlines()
                     if not re.search(r"[\\u0D80-\\u0DFF]", line)
                 ).strip()
@@ -8810,7 +8828,8 @@ def _solar_sop_extract_exact_section(procedure, pages, section, language="Englis
         "ppe": r"(?:Required\s+PPE|Prerequisites\s+and\s+PPE)\s*(?:/\s*[^\n]+)?",
         "safety": r"Safety\s+Precautions\s*(?:/\s*[^\n]+)?",
         "procedure": r"Procedure\s*(?:/\s*[^\n]+)?",
-        "checklist": r"Quick\s+Guide\s+for\s+Completing[^\n]*",
+        "responsibilities": r"(?:Function-wise\s+|Location-wise\s+)?Responsibilities\s*(?:/\s*[^\n]+)?",
+        "checklist": r"(?:Checklist(?:\s+and\s+records)?|Quick\s+Guide\s+for\s+Completing[^\n]*)\s*(?:/\s*[^\n]+)?",
     }
     next_headings = {
         "purpose": ["scope", "ppe", "safety", "procedure"],
@@ -8818,6 +8837,7 @@ def _solar_sop_extract_exact_section(procedure, pages, section, language="Englis
         "ppe": ["safety", "procedure"],
         "safety": ["procedure"],
         "procedure": ["checklist"],
+        "responsibilities": ["safety", "procedure", "checklist"],
         "checklist": [],
     }
     key = section.casefold()
@@ -8833,8 +8853,10 @@ def _solar_sop_extract_exact_section(procedure, pages, section, language="Englis
         return None
     start = start_match.start()
     end = len(source)
-    for next_key in next_headings.get(key, []):
-        next_match = re.search(r"(?im)^\s*" + headings[next_key] + r"\s*$", source[start_match.end():])
+    for next_key, next_heading in headings.items():
+        if next_key == key:
+            continue
+        next_match = re.search(r"(?im)^\s*" + next_heading + r"\s*$", source[start_match.end():])
         if next_match:
             end = min(end, start_match.end() + next_match.start())
     extracted = source[start:end].strip()
@@ -8852,6 +8874,7 @@ def _solar_sop_extract_exact_section(procedure, pages, section, language="Englis
         "ppe": ("Required PPE", "අවශ්‍ය පුද්ගල ආරක්ෂක උපකරණ"),
         "safety": ("Safety Precautions", "ආරක්ෂක පූර්වෝපායන්"),
         "procedure": ("Procedure", "ක්‍රියා පටිපාටිය"),
+        "responsibilities": ("Responsibilities", "වගකීම්"),
         "checklist": ("Checklist and records", "පිරික්සුම් ලැයිස්තුව සහ වාර්තා"),
     }
     english_label, sinhala_label = labels[key]
@@ -9170,25 +9193,27 @@ def render_solar_sop_agent(selected_plant=None):
                         st.session_state.solar_sop_selected_procedure = procedure
                         st.session_state.solar_sop_procedure_options = []
                         selected_pages = _solar_sop_pages_for_procedure(procedure, pages)
-                        initial_question = (
-                            f"Summarize {procedure['number']} — {procedure['title']} using all pages of the selected SOP. "
-                            "Cover every section and subsection present, including purpose, scope, prerequisites or PPE, "
-                            "safety precautions, procedure steps, responsibilities, and checklist or records where present. "
-                            "Include the complete original English and Sinhala wording for bilingual sections. Explain "
-                            "each relevant item clearly and preserve the SOP's order. Do not omit source-supported "
-                            "details or add unrelated headings. End by inviting the user to explore sections with "
-                            "the options below."
+                        selected_options = _solar_sop_followup_options(
+                            procedure, selected_pages, language
                         )
-                        response, _ = answer_from_mdp_sop(
-                            initial_question,
-                            selected_pages,
-                            language,
-                            history=st.session_state.solar_sop_chat_history,
-                            thread_id=st.session_state.solar_sop_thread_id,
-                            procedure_override=procedure,
+                        reference_lines = [
+                            "**SOP Reference**",
+                            "",
+                            f"- **SOP No.:** {procedure['number']}",
+                            f"- **SOP Title:** {procedure['title']}",
+                        ]
+                        if procedure.get("checklist"):
+                            reference_lines.append(
+                                f"- **Checklist reference:** {procedure['checklist']}"
+                            )
+                        response = (
+                            "\n".join(reference_lines)
+                            + "\n\n**Relevant source details**"
                         )
-                        # The answer itself starts with SOP Reference and contains
-                        # the official SOP Title once; do not prepend a duplicate title.
+                        if selected_options:
+                            response += "\n\n" + "\n".join(
+                                f"- {label}" for label, _ in selected_options
+                            )
                         st.session_state.solar_sop_chat_history.append(
                             {"role": "assistant", "content": response}
                         )
@@ -9266,6 +9291,7 @@ def render_solar_sop_agent(selected_plant=None):
                                 "Required PPE": "ppe", "අවශ්‍ය PPE": "ppe",
                                 "Safety Precautions": "safety", "ආරක්ෂක පූර්වෝපායන්": "safety",
                                 "Procedure": "procedure", "ක්‍රියා පටිපාටිය": "procedure",
+                                "Responsibilities": "responsibilities", "වගකීම්": "responsibilities",
                                 "Checklist and records": "checklist",
                                 "පිරික්සුම් ලැයිස්තුව සහ වාර්තා": "checklist",
                             }
