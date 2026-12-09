@@ -2591,8 +2591,7 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                     )
                     for left, top, right, bottom in dpv_array_regions
                 ]
-                # Distribute the 366 registered tables across the 17 visible
-                # panel banks. Z6 is bank 7: 39 tables in a 3-row by 13-column layout.
+                # Distribute all 366 registered tables across the 17 visible panel banks.
                 trace_counts = [21, 21, 21, 21, 21, 21, 39, 21, 21, 21, 21, 21, 20, 20, 20, 20, 16]
                 if len(table_assets) != 366 or len(dpv_array_regions) != len(trace_counts) or sum(trace_counts) != 366:
                     raise ValueError(
@@ -2604,20 +2603,22 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                 for region_index, (left, top, right, bottom) in enumerate(dpv_array_regions):
                     bank_assets = table_assets[table_cursor:table_cursor + trace_counts[region_index]]
                     table_cursor += trace_counts[region_index]
-                    if region_index == 6:
-                        for cell_index, asset in enumerate(bank_assets):
-                            row_index, column_index = divmod(cell_index, 13)
-                            cell_left = left + column_index * (right - left) / 13
-                            cell_right = left + (column_index + 1) * (right - left) / 13
-                            cell_top = top + row_index * (bottom - top) / 3
-                            cell_bottom = top + (row_index + 1) * (bottom - top) / 3
-                            table_cells.append((asset, cell_left, cell_top, cell_right, cell_bottom, region_index))
-                    else:
-                        bank_width = (right - left) / max(1, len(bank_assets))
-                        for trace_index, asset in enumerate(bank_assets):
-                            cell_left = left + trace_index * bank_width
-                            cell_right = cell_left + bank_width
-                            table_cells.append((asset, cell_left, top, cell_right, bottom, region_index))
+                    region_aspect = (
+                        (right - left) * img_width
+                        / max((bottom - top) * img_height, 1)
+                    )
+                    # Use row-major horizontal cells in each mapped array block.
+                    column_count = max(
+                        1, int((len(bank_assets) * region_aspect / 2) ** 0.5)
+                    )
+                    row_count = (len(bank_assets) + column_count - 1) // column_count
+                    for cell_index, asset in enumerate(bank_assets):
+                        row_index, column_index = divmod(cell_index, column_count)
+                        cell_left = left + column_index * (right - left) / column_count
+                        cell_right = left + (column_index + 1) * (right - left) / column_count
+                        cell_top = top + row_index * (bottom - top) / row_count
+                        cell_bottom = top + (row_index + 1) * (bottom - top) / row_count
+                        table_cells.append((asset, cell_left, cell_top, cell_right, cell_bottom, region_index))
 
                 for asset, left, top, right, bottom, region_index in table_cells:
                     record = panel_records.get(asset)
@@ -2702,8 +2703,6 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
             config={"displayModeBar": False},
             key=f"satellite_map_{plant.id}_{map_mode}_{'embedded' if embedded else 'standalone'}_{'dpv' if dpv_reference else 'ork'}_clean_{chart_instance}_{chart_token}",
         )
-        if dpv_reference and map_mode == "panel":
-            st.caption("DPV panel layout • 366 registered solar tables • Z6: 39 tables (3 × 13) • hover for recorded status")
         return
 
     assets = asset_list(plant, "Table")
@@ -4261,14 +4260,6 @@ def panel_cleaning_page(db, user, plant):
     st.markdown("## Panel Cleaning")
 
     task_date = _period_picker(plant, "Panel Cleaning")
-    panel_cycles_done, panel_cycles_total = maintenance_cycle_summary(
-        db, plant, date(2023, 1, 1), task_date, "Panel Cleaning"
-    )
-    st.markdown(
-        f'<div class="overview-work-card" style="min-height:0;padding:10px 14px;margin:0 0 10px 0;">'
-        f'<div class="overview-work-target">Cycles completed: {panel_cycles_done} / {panel_cycles_total}</div></div>',
-        unsafe_allow_html=True,
-    )
     # Compact map — same size as the Grass Cutting map.
     satellite_table_map_page(db, user, plant, embedded=True, task_date=task_date, show_metrics=False, map_mode="panel", period_status=True)
     search = st.text_input("Search table", placeholder="T-01")
@@ -4488,14 +4479,6 @@ def grass_cutting_page(db, user, plant):
     st.markdown("## 🌿 Grass Cutting")
 
     task_date = _period_picker(plant, "Grass Cutting")
-    grass_cycles_done, grass_cycles_total = maintenance_cycle_summary(
-        db, plant, date(2023, 1, 1), task_date, "Grass Cutting"
-    )
-    st.markdown(
-        f'<div class="overview-work-card" style="min-height:0;padding:10px 14px;margin:0 0 10px 0;">'
-        f'<div class="overview-work-target">Cycles completed: {grass_cycles_done} / {grass_cycles_total}</div></div>',
-        unsafe_allow_html=True,
-    )
     # Compact map — same size as the Panel Cleaning map.
     satellite_table_map_page(db, user, plant, embedded=True, task_date=task_date, show_metrics=False, map_mode="grass", period_status=True)
     grass_records = _map_status_map(db, plant.id, "Grass Cutting", task_date, use_period=True)
@@ -7924,7 +7907,11 @@ def _build_solar_sop_graph(pages_fingerprint, pages_json):
 You are the Vidullanka PLC MDP Solar Power Plant SOP assistant.
 You MUST call search_mdp_sop before answering every operational question.
 Use only the retrieved MDP SOP passages. Answer the actual question completely,
-with a clear logical flow and ordered steps where appropriate. Include purpose,
+with a clear logical flow and ordered steps where appropriate. Do not add a standalone
+Responsible person/role field, and do not treat an SOP Owner or site name as the
+person responsible for carrying out the procedure. Include role or responsibility
+details only when the selected SOP explicitly states them in a relevant section.
+Include purpose,
 scope, prerequisites/PPE, responsibilities, procedure, safety/abnormal response,
 and records/checklists only when relevant and supported. Preserve exact values,
 roles, technical terms and identifiers. Never invent a missing step, frequency,
@@ -8115,18 +8102,15 @@ REQUIRED ANSWER LAYOUT
    has a checklist identifier in SOURCE METADATA, display only that exact
    identifier. Do not add a second checklist identifier from another SOP or
    from a neighbouring section.
-5. Include **Responsible person/role** using the SOP Owner or explicitly stated
-   responsible person/role from the selected source. For SOP-001, use the
-   source's SOP Owner value, "Vidul Madampe SPP (MDP)", when it is present.
-   Do not substitute the approval role for the SOP Owner.
 6. After the reference block, write **Relevant source details**.
    For an SOP summary or overall question, cover every section and subsection
-   present in the selected SOP, in the source's order. This can include Purpose,
-   Scope, Prerequisites/Required PPE, Safety Precautions, Procedure and its
-   steps, Responsibilities, Checklist and Records, and other SOP-specific
-   headings. Summarize each relevant section clearly and completely, including
-   its subcategories. Include only sections supported by the selected SOP; do
-   not invent missing headings or content.
+   present in the selected SOP, in the source's order. Use the SOP's section
+   headings as subheadings (such as Purpose, Scope, Required PPE, Safety
+   Precautions, Procedure, Responsibilities, Checklist and Records, and any
+   SOP-specific subsections). Under each heading, explain the actual source
+   instructions in complete, concise sentences; do not return only a title or
+   fragment. Include all relevant source-supported subcategories and do not
+   invent missing headings or content.
 7. Do not mention PDF page numbers, page ranges, page citations, or page labels
    anywhere in the answer.
 8. Do not add an extra title heading before or after the SOP Reference block.
@@ -8184,7 +8168,6 @@ SOURCE METADATA:
 - Exact official SOP title to display: {sop_title}
 - Use this title verbatim as the SOP Title; do not create or append another title.
 - Related inspection checklist reference, if present: {checklist_reference or "Not stated"}
-- Responsible person/role detected from source text: {responsible}
 
 MDP SOP SOURCE EXCERPTS:
 {source_context}
@@ -8208,8 +8191,6 @@ question, use a logical flow and do not omit relevant source-supported steps.
         ]
         if checklist_reference:
             reference_lines.append(f"- **Checklist reference:** {checklist_reference}")
-        if responsible:
-            reference_lines.append(f"- **Responsible person/role:** {responsible}")
         reference_block = "\n".join(reference_lines)
 
         reference_heading = re.search(
@@ -8285,7 +8266,7 @@ question, use a logical flow and do not omit relevant source-supported steps.
         f"- **SOP No.:** {sop_number}\n"
         f"- **SOP Title:** {sop_title}\n"
         + (f"- **Checklist reference:** {checklist_reference}\n" if checklist_reference else "")
-        + f"- **Responsible person/role:** {responsible}\n\n"
+        + "\n"
         "**Relevant source details**\n\n"
         + "\n".join(f"- {item}" for item in answer_items)
     )
@@ -9206,10 +9187,6 @@ def render_solar_sop_agent(selected_plant=None):
                             thread_id=st.session_state.solar_sop_thread_id,
                             procedure_override=procedure,
                         )
-                        if language == "English":
-                            response += "\n\nYou can explore more details using the options below."
-                        else:
-                            response += "\n\nපහත විකල්ප භාවිතයෙන් එක් එක් කොටස ගැන තවත් විස්තර දැනගත හැක."
                         # The answer itself starts with SOP Reference and contains
                         # the official SOP Title once; do not prepend a duplicate title.
                         st.session_state.solar_sop_chat_history.append(
@@ -9260,11 +9237,18 @@ def render_solar_sop_agent(selected_plant=None):
 
                 if followup_options:
                     st.markdown(f"**{followup_heading}**")
-                followup_columns = st.columns(2) if followup_options else []
-                for option_index, (option_label, option_question) in enumerate(followup_options):
-                    with followup_columns[option_index % 2]:
+                followup_tabs = st.tabs([label for label, _ in followup_options]) if followup_options else []
+                explore_label = (
+                    "Explore this section"
+                    if language == "English"
+                    else "මෙම කොටස ගවේෂණය කරන්න"
+                )
+                for option_index, ((option_label, option_question), followup_tab) in enumerate(
+                    zip(followup_options, followup_tabs)
+                ):
+                    with followup_tab:
                         if st.button(
-                            option_label,
+                            explore_label,
                             key=f"solar_sop_followup_{option_index}_{selected_procedure['number']}_{len(st.session_state.solar_sop_chat_history)}",
                             use_container_width=True,
                         ):
@@ -9287,8 +9271,7 @@ def render_solar_sop_agent(selected_plant=None):
                             }
                             section_key = exact_section_map.get(option_label)
                             if section_key:
-                                # These choices return their matching source section,
-                                # not a generated answer from a neighbouring SOP topic.
+                                # Focused tabs return the matching source section only.
                                 followup_response = _solar_sop_extract_exact_section(
                                     selected_procedure, selected_pages, section_key, language
                                 ) or (
@@ -9297,7 +9280,6 @@ def render_solar_sop_agent(selected_plant=None):
                                     f"**තෝරාගත් SOP කොටසෙහි {option_label} සඳහන් කර නොමැත.**"
                                 )
                             else:
-                                # Keep the existing behaviour for the other focused options.
                                 followup_response, _ = answer_from_mdp_sop(
                                     contextual_question,
                                     selected_pages,
