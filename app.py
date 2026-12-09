@@ -8627,7 +8627,10 @@ def _solar_sop_requested_site(question, selected_plant):
         "DPV": ("DPV", "RANNA"),
     }
     for code, aliases in site_aliases.items():
-        if any(alias in text_value for alias in aliases):
+        if any(
+            re.search(rf"(?<![A-Z0-9]){re.escape(alias)}(?![A-Z0-9])", text_value)
+            for alias in aliases
+        ):
             return code
     return (getattr(selected_plant, "code", "") or "").upper()
 
