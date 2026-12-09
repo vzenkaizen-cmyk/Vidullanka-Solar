@@ -9342,9 +9342,9 @@ def render_solar_sop_agent(selected_plant=None):
                         st.session_state.solar_sop_chat_history.append(
                             {"role": "assistant", "content": response}
                         )
-                        st.session_state.solar_sop_topic_context = (
-                            f"{procedure['number']} — {procedure['title']}"
-                        )
+                        # Preserve the original search topic so "Select another procedure"
+                        # can show the other matching SOPs for that same query.
+                        st.session_state.solar_sop_topic_context = initial_question
                         st.session_state.solar_sop_last_question = initial_question
                         st.rerun()
 
@@ -9356,10 +9356,15 @@ def render_solar_sop_agent(selected_plant=None):
                     key="solar_sop_change_procedure",
                     use_container_width=True,
                 ):
+                    # Reopen the procedures matched by the original keyword/question.
+                    # Keep last_question intact: it is saved when the first result is selected.
+                    original_query = st.session_state.get("solar_sop_last_question", "").strip()
                     st.session_state.solar_sop_selected_procedure = None
-                    st.session_state.solar_sop_procedure_options = []
-                    st.session_state.solar_sop_topic_context = ""
-                    st.session_state.solar_sop_last_question = ""
+                    st.session_state.solar_sop_procedure_options = (
+                        _solar_sop_match_procedures(original_query, pages)
+                        if original_query else []
+                    )
+                    st.session_state.solar_sop_topic_context = original_query
                     st.rerun()
 
 
