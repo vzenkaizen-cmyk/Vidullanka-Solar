@@ -5,7 +5,7 @@ import io
 import json   
 import base64  
 import uuid       
-import hashlib   
+import hashlib  
 import hmac
 import smtplib 
 from datetime import date, datetime, timedelta 
@@ -4087,13 +4087,15 @@ def overview_page(db, user, plant):
         )
         grass_done = sum(1 for complete in zone_completion.values() if complete)
     panel_pct = round(panel_done / panel_total * 100, 1) if panel_total else 0
-    grass_pct = round(grass_done / grass_total * 100, 1) if grass_total else 0
+    # Grass-cutting progress is measured by completed maintenance cycles,
+    # not by the number of zones completed in only the latest cycle window.
+    grass_pct = round(grass_cycles_done / grass_cycles_total * 100, 1) if grass_cycles_total else 0
     metrics["panel_pct"] = panel_pct
     metrics["panel_done"] = panel_done
     metrics["panel_total"] = panel_total
     metrics["grass_pct"] = grass_pct
-    metrics["grass_done"] = grass_done
-    metrics["grass_total"] = grass_total
+    metrics["grass_done"] = grass_cycles_done
+    metrics["grass_total"] = grass_cycles_total
 
     repair_rows = db.query(RepairItem.asset_id, func.count(RepairItem.id)).filter(
         RepairItem.plant_id == plant.id, RepairItem.status != "Completed"
@@ -6060,12 +6062,14 @@ maintenance_reminders""",
 # ============================================================
 
 def _records_dataframe(db,plant_id,start,end):
-    rows=db.query(MaintenanceRecord).filter(MaintenanceRecord.plant_id==plant_id,MaintenanceRecord.task_date>=start,MaintenanceRecord.task_date<=end).order_by(MaintenanceRecord.task_date.desc()).all()
+    selected_plant = db.query(Plant).filter(Plant.id == plant_id).first()
+    site_plant_ids = _maintenance_site_plant_ids(db, selected_plant) if selected_plant else [plant_id]
+    rows=db.query(MaintenanceRecord).filter(MaintenanceRecord.plant_id.in_(site_plant_ids),MaintenanceRecord.task_date>=start,MaintenanceRecord.task_date<=end).order_by(MaintenanceRecord.task_date.desc()).all()
     users={u.id:u.full_name for u in db.query(User).all()}
     report_uploads = {
         (item.category, item.task_date): item.filename
         for item in db.query(PanelInspectionReport).filter(
-            PanelInspectionReport.plant_id == plant_id,
+            PanelInspectionReport.plant_id.in_(site_plant_ids),
             PanelInspectionReport.task_date >= start,
             PanelInspectionReport.task_date <= end,
         ).all()
@@ -6655,7 +6659,6 @@ def _detailed_inspection_pdf_bytes(detailed_df, plant, start, end):
 def reports_page(db,user,plant):
     header(plant)
     st.title("Management Reports")
-    st.caption("Readable operational reports for panel cleaning, grass cutting, civil works, and overall maintenance.")
     c1,c2=st.columns(2)
     with c1: start=st.date_input("From",date.today()-timedelta(days=30),key="report_start")
     with c2: end=st.date_input("To",date.today(),key="report_end")
@@ -6832,10 +6835,10 @@ def reports_page(db,user,plant):
     inspection_records = (
         db.query(MaintenanceRecord)
         .filter(
-            MaintenanceRecord.plant_id == plant.id,
+            MaintenanceRecord.plant_id.in_(_maintenance_site_plant_ids(db, plant)),
             MaintenanceRecord.category.in_(list(PROCESS_CATEGORIES.keys())),
-            MaintenanceRecord.task_date >= date(2017, 1, 1),
-            MaintenanceRecord.task_date <= date(2026, 12, 31),
+            MaintenanceRecord.task_date >= start,
+            MaintenanceRecord.task_date <= end,
         )
         .order_by(MaintenanceRecord.task_date.desc(), MaintenanceRecord.category, MaintenanceRecord.asset_id)
         .all()
@@ -7040,7 +7043,7 @@ def reports_page(db,user,plant):
                     use_container_width=True,
                 )
     else:
-        st.info("No maintenance inspection records were found in the selected date range.")
+        st.info(f"No maintenance inspection records were found from {start:%d %B %Y} to {end:%d %B %Y}.")
 
     # Panel Cleaning, Grass Cutting and Overall Summary retain one report
     # for the complete From–To period selected at the top of this page.
@@ -7174,26 +7177,24 @@ def approvals_page(db, user, plant):
     st.title("Approvals and Sign-off")
     if user.role == "admin":
         st.caption("Administrator view: you can review pending and completed inspection records. Only engineers can accept, decline, or electronically sign inspections.")
-    else:
-        st.caption("Choose an inspection date and tab. Checklist summaries show the supervisor's recorded results for engineer review.")
-
     base_filter = [
-        MaintenanceRecord.plant_id == plant.id,
+        MaintenanceRecord.plant_id.in_(_maintenance_site_plant_ids(db, plant)),
         MaintenanceRecord.category.in_(list(PROCESS_CATEGORIES.keys()) + ["Civil Works"]),
     ]
-    latest_pending_date = (
+    latest_inspection_date = (
         db.query(func.max(MaintenanceRecord.task_date))
-        .filter(*base_filter, MaintenanceRecord.approval_status == "Pending")
+        .filter(*base_filter)
         .scalar()
     )
     filter_date = st.date_input(
-        "Filter by inspection date", value=latest_pending_date or date.today(),
+        "Filter by inspection date", value=latest_inspection_date or date.today(),
         key=f"approval_date_filter_{plant.id}",
     )
     pending = (
         db.query(MaintenanceRecord)
         .filter(*base_filter, MaintenanceRecord.task_date == filter_date,
-                MaintenanceRecord.approval_status == "Pending")
+                or_(MaintenanceRecord.approval_status == "Pending",
+                    MaintenanceRecord.approval_status.is_(None)))
         .order_by(MaintenanceRecord.asset_id.asc()).all()
     )
     reviewed = (
