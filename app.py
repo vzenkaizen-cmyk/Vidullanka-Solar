@@ -1,7 +1,7 @@
 
 import os    
 import re    
-import io       
+import io      
 import json   
 import base64  
 import uuid       
@@ -4093,9 +4093,12 @@ def overview_page(db, user, plant):
         )
         grass_done = sum(1 for complete in zone_completion.values() if complete)
     panel_pct = round(panel_done / panel_total * 100, 1) if panel_total else 0
-    # Grass Cutting progress is based on completed zones out of the site's
-    # configured zone total. Cycle completion remains in the supporting caption.
-    grass_pct = round(grass_done / grass_total * 100, 1) if grass_total else 0
+    # Grass Cutting card percentage represents completed maintenance cycles.
+    # Keep the completed-zone figures separate and unchanged below the percentage.
+    grass_pct = (
+        round(min(grass_cycles_done, grass_cycles_total) / grass_cycles_total * 100, 1)
+        if grass_cycles_total else 0
+    )
     metrics["panel_pct"] = panel_pct
     metrics["panel_done"] = panel_done
     metrics["panel_total"] = panel_total
@@ -5100,68 +5103,70 @@ def _render_inspection_category(db, user, plant, category):
                 is_safety_group = group_title.startswith("🛡️")
                 if is_safety_group:
                     asset_rows = [group_assets[0] if group_assets else "INV-01"]
+                    asset_tab_labels = ["Site Safety • INV-01"]
                 else:
                     asset_rows = group_assets
+                    asset_tab_labels = asset_rows
 
-                cards_per_row = 3
-                for row_start in range(0, len(asset_rows), cards_per_row):
-                    row_assets = asset_rows[row_start:row_start + cards_per_row]
-                    cols = st.columns(len(row_assets), gap="small")
-                    for col, asset in zip(cols, row_assets):
-                        with col:
-                            if not is_safety_group:
-                                st.markdown(
-                                    f'<div class="inspection-asset-box">{asset}</div>',
-                                    unsafe_allow_html=True,
-                                )
-                            old_record = old_records.get(asset)
-                            for item in group_items:
-                                item_index = item_index_map[item]
+                # Keep each inverter's checklist in its own tab to avoid a long
+                # vertically stacked inspection page. Safety checks remain only
+                # under INV-01 and are not duplicated across the other inverters.
+                inverter_tabs = st.tabs(asset_tab_labels) if len(asset_rows) > 1 or is_safety_group else [st.container()]
+                for asset_tab, asset in zip(inverter_tabs, asset_rows):
+                    with asset_tab:
+                        if not is_safety_group:
+                            st.markdown(
+                                f'<div class="inspection-asset-box">{asset}</div>',
+                                unsafe_allow_html=True,
+                            )
+                        old_record = old_records.get(asset)
+                        for item in group_items:
+                            item_index = item_index_map[item]
 
-                                # Display the five CCTV checks as compact cards to reduce scrolling.
-                                cctv_items = (
-                                    "CCTV powercable", "DVR", "CCTV UPS",
-                                    "CCTV Camera", "CCTV Monitor",
-                                )
-                                if item == cctv_items[0]:
-                                    st.markdown("**4. CCTV Checks**")
-                                    cctv_cols = st.columns(3, gap="small")
-                                    for cctv_index, cctv_item in enumerate(cctv_items):
-                                        with cctv_cols[cctv_index % 3]:
-                                            cctv_item_index = item_index_map[cctv_item]
-                                            st.markdown(
-                                                '<div class="cctv-check-card">',
-                                                unsafe_allow_html=True,
-                                            )
-                                            st.markdown(
-                                                f'<div class="inspection-item-name">{_inspection_display_item(cctv_item)}</div>',
-                                                unsafe_allow_html=True,
-                                            )
-                                            _render_inspection_status(
-                                                db, user, plant, category, task_date, cctv_item,
-                                                cctv_item_index, asset, old_record, values, reason_widgets,
-                                            )
-                                            st.markdown('</div>', unsafe_allow_html=True)
-                                    continue
-                                if item in cctv_items:
-                                    continue
-                                if item == "Lightning Arresters ":
-                                    display_label = "5. Lightning Arrester"
-                                elif item == "Plant Fire Extinguisher":
-                                    display_label = "6. Plant Fire Extinguisher"
-                                else:
-                                    display_label = f"{item_index_map[item] + 1}. {_inspection_display_item(item)}"
+                            # Display the five CCTV checks as compact cards to reduce scrolling.
+                            cctv_items = (
+                                "CCTV powercable", "DVR", "CCTV UPS",
+                                "CCTV Camera", "CCTV Monitor",
+                            )
+                            if item == cctv_items[0]:
+                                st.markdown("**4. CCTV Checks**")
+                                cctv_cols = st.columns(3, gap="small")
+                                for cctv_index, cctv_item in enumerate(cctv_items):
+                                    with cctv_cols[cctv_index % 3]:
+                                        cctv_item_index = item_index_map[cctv_item]
+                                        st.markdown(
+                                            '<div class="cctv-check-card">',
+                                            unsafe_allow_html=True,
+                                        )
+                                        st.markdown(
+                                            f'<div class="inspection-item-name">{_inspection_display_item(cctv_item)}</div>',
+                                            unsafe_allow_html=True,
+                                        )
+                                        _render_inspection_status(
+                                            db, user, plant, category, task_date, cctv_item,
+                                            cctv_item_index, asset, old_record, values, reason_widgets,
+                                        )
+                                        st.markdown('</div>', unsafe_allow_html=True)
+                                continue
+                            if item in cctv_items:
+                                continue
+                            if item == "Lightning Arresters ":
+                                display_label = "5. Lightning Arrester"
+                            elif item == "Plant Fire Extinguisher":
+                                display_label = "6. Plant Fire Extinguisher"
+                            else:
+                                display_label = f"{item_index_map[item] + 1}. {_inspection_display_item(item)}"
 
-                                st.markdown(
-                                    f'<div class="inspection-item-name" '
-                                    f'style="margin-top:8px;font-weight:400;">{display_label}</div>',
-                                    unsafe_allow_html=True,
-                                )
-                                _render_inspection_status(
-                                    db, user, plant, category, task_date, item,
-                                    item_index, asset, old_record, values, reason_widgets,
-                                )
-                            st.markdown('<div class="inspection-item-divider"></div>', unsafe_allow_html=True)
+                            st.markdown(
+                                f'<div class="inspection-item-name" '
+                                f'style="margin-top:8px;font-weight:400;">{display_label}</div>',
+                                unsafe_allow_html=True,
+                            )
+                            _render_inspection_status(
+                                db, user, plant, category, task_date, item,
+                                item_index, asset, old_record, values, reason_widgets,
+                            )
+                        st.markdown('<div class="inspection-item-divider"></div>', unsafe_allow_html=True)
                 continue
 
             # All other inspections are displayed as one continuous checklist.
