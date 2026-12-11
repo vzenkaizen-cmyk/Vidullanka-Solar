@@ -7398,9 +7398,12 @@ def approvals_page(db, user, plant):
             st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
 
     def render_daily_inspection_checklist(records):
-        """Render all Daily Inspection records as one CHK-001-style checklist."""
+        """Render the CHK-001 checks as a compact matrix with one column per inverter."""
         records_by_asset = {rec.asset_id: rec for rec in records}
-        ordered_assets = sorted(records_by_asset, key=lambda asset: (asset != "INV-01", asset))
+        ordered_assets = sorted(
+            [asset for asset in records_by_asset if asset != "INV-01"],
+            key=lambda asset: (int(asset.split("-")[-1]) if asset.split("-")[-1].isdigit() else 999, asset),
+        )
 
         def item_result(rec, item):
             if rec is None:
@@ -7427,26 +7430,37 @@ def approvals_page(db, user, plant):
                 return "✗ Not OK", reason
             return "○ Not recorded", ""
 
-        checklist_rows = []
         site_record = records_by_asset.get("INV-01")
-        site_items = {"Weather Station Signal", "All CCTV Cameras Functioning",
-                      "Lightning Arresters", "Plant Fire Extinguisher"}
+        site_items = {
+            "Weather Station Signal", "All CCTV Cameras Functioning",
+            "Lightning Arresters", "Plant Fire Extinguisher",
+        }
+        checklist_rows = []
         for official_item in PROCESS_CATEGORIES["Daily Inspection"]["items"]:
             item = official_item.strip()
+            row = {"Things to do": item}
             if item in site_items:
                 result, reason = item_result(site_record, official_item)
-                checklist_rows.append({"Checklist item": item, "Inverter": "Site-wide",
-                                       "Result": result, "Issue / reason": reason})
-            else:
+                row["Site-wide"] = result
                 for asset in ordered_assets:
-                    result, reason = item_result(records_by_asset[asset], official_item)
-                    checklist_rows.append({"Checklist item": item, "Inverter": asset,
-                                           "Result": result, "Issue / reason": reason})
-        st.markdown("**Daily Inspection Checklist — VLL/HRN2/CHK-001**")
-        st.dataframe(pd.DataFrame(checklist_rows), hide_index=True, use_container_width=True)
+                    row[asset] = "—"
+            else:
+                row["Site-wide"] = "—"
+                for asset in ordered_assets:
+                    result, reason = item_result(records_by_asset.get(asset), official_item)
+                    row[asset] = result
+            checklist_rows.append(row)
+
+        # Inverters are displayed as table columns, matching the supplied CHK-001
+        # checklist layout and avoiding a long list of repeated inverter sections.
+        st.dataframe(
+            pd.DataFrame(checklist_rows),
+            hide_index=True,
+            use_container_width=True,
+        )
 
     def render_daily_record_approval(rec):
-        """Keep the existing per-inverter approval decision without tabs."""
+        """Render one compact approval card for an inverter."""
         with st.container(border=True):
             st.markdown(f"**{rec.asset_id}**")
             st.caption(f"Submitted by: {workers.get(rec.worker_id, 'Unassigned')} • Record status: {rec.status}")
@@ -7553,8 +7567,11 @@ def approvals_page(db, user, plant):
             # Approval decisions remain individually linked to each inverter record.
             render_daily_inspection_checklist(category_pending)
             st.markdown("**Engineer Approval**")
-            for rec in sorted(category_pending, key=lambda r: r.asset_id):
-                render_daily_record_approval(rec)
+            approval_records = sorted(category_pending, key=lambda r: r.asset_id)
+            approval_columns = st.columns(3)
+            for index, rec in enumerate(approval_records):
+                with approval_columns[index % 3]:
+                    render_daily_record_approval(rec)
         else:
             for rec in category_pending:
                 render_pending_record(rec)
