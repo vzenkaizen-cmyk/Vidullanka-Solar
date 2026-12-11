@@ -1,8 +1,8 @@
 
-import os     
+import os    
 import re    
 import io      
-import json     
+import json   
 import base64  
 import uuid       
 import hashlib  
@@ -1408,12 +1408,15 @@ def dashboard_metrics(db, plant, records, start_date, end_date):
     plant_identity = f"{plant.code} {plant.name}".upper().replace(" ", "")
     is_hrn1 = "HS1" in plant_identity or "HRN1" in plant_identity
     panel_total = 80 if is_hrn1 else plant.table_count
-    grass_total = plant.zone_count
+    grass_total = 10 if is_hrn1 else plant.zone_count
     expected_panels = (
         {f"T-{i:02d}" for i in range(1, 81)}
         if is_hrn1 else set(asset_list(plant, "Table"))
     )
-    expected_zones = set(asset_list(plant, "Zone"))
+    expected_zones = (
+        {f"Z-{i:02d}" for i in range(1, 11)}
+        if is_hrn1 else set(asset_list(plant, "Zone"))
+    )
 
     # Count distinct configured assets, never activity rows. Re-cleaning the
     # same table on multiple dates must not produce values above the site total.
@@ -4059,14 +4062,17 @@ def overview_page(db, user, plant):
         ):
             grass_records[asset] = rec
     plant_identity = f"{plant.code} {plant.name}".upper().replace(" ", "")
-    panel_total = 80 if ("HS1" in plant_identity or "HRN1" in plant_identity) else plant.table_count
-    grass_total = plant.zone_count
+    is_hrn1 = "HS1" in plant_identity or "HRN1" in plant_identity
+    panel_total = 80 if is_hrn1 else plant.table_count
+    grass_total = 10 if is_hrn1 else plant.zone_count
     expected_panel_assets = (
         {f"T-{i:02d}" for i in range(1, 81)}
-        if ("HS1" in plant_identity or "HRN1" in plant_identity)
-        else set(asset_list(plant, "Table"))
+        if is_hrn1 else set(asset_list(plant, "Table"))
     )
-    expected_zone_assets = set(asset_list(plant, "Zone"))
+    expected_zone_assets = (
+        {f"Z-{i:02d}" for i in range(1, 11)}
+        if is_hrn1 else set(asset_list(plant, "Zone"))
+    )
     panel_done = sum(
         1 for asset in expected_panel_assets
         if asset in panel_records and maintenance_record_completed(panel_records[asset], "Panel Cleaning")
@@ -4087,15 +4093,15 @@ def overview_page(db, user, plant):
         )
         grass_done = sum(1 for complete in zone_completion.values() if complete)
     panel_pct = round(panel_done / panel_total * 100, 1) if panel_total else 0
-    # Grass-cutting progress is measured by completed maintenance cycles,
-    # not by the number of zones completed in only the latest cycle window.
-    grass_pct = round(grass_cycles_done / grass_cycles_total * 100, 1) if grass_cycles_total else 0
+    # Grass Cutting progress is based on completed zones out of the site's
+    # configured zone total. Cycle completion remains in the supporting caption.
+    grass_pct = round(grass_done / grass_total * 100, 1) if grass_total else 0
     metrics["panel_pct"] = panel_pct
     metrics["panel_done"] = panel_done
     metrics["panel_total"] = panel_total
     metrics["grass_pct"] = grass_pct
-    metrics["grass_done"] = grass_cycles_done
-    metrics["grass_total"] = grass_cycles_total
+    metrics["grass_done"] = grass_done
+    metrics["grass_total"] = grass_total
 
     repair_rows = db.query(RepairItem.asset_id, func.count(RepairItem.id)).filter(
         RepairItem.plant_id == plant.id, RepairItem.status != "Completed"
@@ -6361,7 +6367,7 @@ def _pdf_report_bytes(df, plant, start, end, panel_pct, grass_pct, report_type="
         Paragraph(f"<font size='9'><b>{green}</b></font><br/><font size='6'>Green - Completed</font>", small),
         Paragraph(f"<font size='9'><b>{red}</b></font><br/><font size='6'>Red - Not Completed</font>", small),
         Paragraph(f"<font size='10'><b>{pending}</b></font><br/><font size='6'>Pending Inspection<br/>Approvals</font>", small),
-        Paragraph(f"<font size='10'><b>{approved}</b></font><br/><font size='6'>Approved Inspection<br/>Approvals</font>", small),
+        Paragraph(f"<font size='10'><b>{approved}</b></font><br/><font size='6'>Approved inspections</font>", small),
         Paragraph(f"<b>{panel_pct:.0f}%</b><br/><font size='8'>Panel Cleaning</font><br/><font size='7'>{panel_cycles_done}/{panel_cycles_total} cycles</font>", small),
         Paragraph(f"<b>{grass_pct:.0f}%</b><br/><font size='8'>Grass Cutting</font><br/><font size='7'>{grass_cycles_done}/{grass_cycles_total} cycles</font>", small),
         Paragraph(
@@ -6656,6 +6662,80 @@ def _detailed_inspection_pdf_bytes(detailed_df, plant, start, end):
     return output.getvalue()
 
 
+
+def _inspection_report_docx_bytes(df, title="Inspection Report"):
+    """Build a lightweight .docx report without requiring an extra package."""
+    from zipfile import ZIP_DEFLATED, ZipFile
+    from xml.sax.saxutils import escape
+
+    def cell_text(value):
+        if value is None or (isinstance(value, float) and pd.isna(value)):
+            return ""
+        return escape(str(value))
+
+    columns = list(df.columns)
+    rows_xml = []
+    header_cells = "".join(
+        f"<w:tc><w:tcPr><w:shd w:fill='DCE6F1'/></w:tcPr>"
+        f"<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>{cell_text(col)}</w:t></w:r></w:p></w:tc>"
+        for col in columns
+    )
+    rows_xml.append(f"<w:tr>{header_cells}</w:tr>")
+
+    for _, row in df.iterrows():
+        cells = "".join(
+            f"<w:tc><w:p><w:r><w:t xml:space='preserve'>{cell_text(row[col])}</w:t></w:r></w:p></w:tc>"
+            for col in columns
+        )
+        rows_xml.append(f"<w:tr>{cells}</w:tr>")
+
+    table_xml = (
+        "<w:tbl><w:tblPr><w:tblBorders>"
+        "<w:top w:val='single' w:sz='4' w:color='B7C9D6'/>"
+        "<w:left w:val='single' w:sz='4' w:color='B7C9D6'/>"
+        "<w:bottom w:val='single' w:sz='4' w:color='B7C9D6'/>"
+        "<w:right w:val='single' w:sz='4' w:color='B7C9D6'/>"
+        "<w:insideH w:val='single' w:sz='4' w:color='D7E0E8'/>"
+        "<w:insideV w:val='single' w:sz='4' w:color='D7E0E8'/>"
+        "</w:tblBorders></w:tblPr>"
+        + "".join(rows_xml) + "</w:tbl>"
+    )
+    document_xml = (
+        "<?xml version='1.0' encoding='UTF-8' standalone='yes'?>"
+        "<w:document xmlns:w='http://schemas.openxmlformats.org/wordprocessingml/2006/main'>"
+        "<w:body>"
+        f"<w:p><w:r><w:rPr><w:b/><w:sz w:val='30'/></w:rPr><w:t>{escape(title)}</w:t></w:r></w:p>"
+        f"<w:p><w:r><w:t>{len(df)} recorded inspection(s)</w:t></w:r></w:p>"
+        f"{table_xml}"
+        "<w:sectPr><w:pgSz w:w='16838' w:h='11906' w:orient='landscape'/>"
+        "<w:pgMar w:top='720' w:right='720' w:bottom='720' w:left='720' "
+        "w:header='360' w:footer='360' w:gutter='0'/></w:sectPr>"
+        "</w:body></w:document>"
+    )
+    content_types = (
+        "<?xml version='1.0' encoding='UTF-8' standalone='yes'?>"
+        "<Types xmlns='http://schemas.openxmlformats.org/package/2006/content-types'>"
+        "<Default Extension='rels' ContentType='application/vnd.openxmlformats-package.relationships+xml'/>"
+        "<Default Extension='xml' ContentType='application/xml'/>"
+        "<Override PartName='/word/document.xml' "
+        "ContentType='application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml'/>"
+        "</Types>"
+    )
+    root_rels = (
+        "<?xml version='1.0' encoding='UTF-8' standalone='yes'?>"
+        "<Relationships xmlns='http://schemas.openxmlformats.org/package/2006/relationships'>"
+        "<Relationship Id='rId1' "
+        "Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument' "
+        "Target='word/document.xml'/></Relationships>"
+    )
+    output = io.BytesIO()
+    with ZipFile(output, "w", ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml", content_types)
+        archive.writestr("_rels/.rels", root_rels)
+        archive.writestr("word/document.xml", document_xml)
+    return output.getvalue()
+
+
 def reports_page(db,user,plant):
     header(plant)
     st.title("Management Reports")
@@ -6721,14 +6801,17 @@ def reports_page(db,user,plant):
 
     # HRN 1 always has 80 tables, even if an older database row says 79.
     plant_identity = f"{plant.code} {plant.name}".upper().replace(" ", "")
-    panel_total = 80 if ("HS1" in plant_identity or "HRN1" in plant_identity) else plant.table_count
-    grass_total = plant.zone_count
+    is_hrn1 = "HS1" in plant_identity or "HRN1" in plant_identity
+    panel_total = 80 if is_hrn1 else plant.table_count
+    grass_total = 10 if is_hrn1 else plant.zone_count
     expected_panel_assets = (
         {f"T-{i:02d}" for i in range(1, 81)}
-        if ("HS1" in plant_identity or "HRN1" in plant_identity)
-        else set(asset_list(plant, "Table"))
+        if is_hrn1 else set(asset_list(plant, "Table"))
     )
-    expected_zone_assets = set(asset_list(plant, "Zone"))
+    expected_zone_assets = (
+        {f"Z-{i:02d}" for i in range(1, 11)}
+        if is_hrn1 else set(asset_list(plant, "Zone"))
+    )
     panel_done = sum(
         1 for asset in expected_panel_assets
         if asset in panel_period_records and panel_period_records[asset].status == "Completed"
@@ -6756,7 +6839,7 @@ def reports_page(db,user,plant):
     c5.markdown(
         f"<div style='border:1px solid #d7e0ea;border-radius:8px;padding:10px 8px;min-height:91px;background:#ffffff;overflow:hidden;text-align:center;'>"
         f"<div style='font-size:22px;font-weight:650;line-height:1.1;color:#262730;margin-bottom:7px;'>{approved_approvals}</div>"
-        f"<div style='font-size:10px;line-height:1.25;white-space:normal;overflow-wrap:anywhere;'>Approved Inspection<br>Approvals</div></div>",
+        f"<div style='font-size:10px;line-height:1.25;white-space:normal;overflow-wrap:anywhere;'>Approved inspections</div></div>",
         unsafe_allow_html=True,
     )
     c6.metric("Panel Cleaning", f"{pc:.0f}%")
@@ -6909,139 +6992,138 @@ def reports_page(db,user,plant):
 
         st.markdown("### Separate Inspection Reports")
         st.caption(
-            "Daily Inspection reports are available by date, AC Inspection reports are grouped "
-            "into four-month periods, and other inspection reports can be selected by month and year."
+            "Select an inspection type, then choose the relevant date or reporting period "
+            "to download its report."
         )
-        for report_category in PROCESS_CATEGORIES:
-            category_df = detailed_df[detailed_df["Inspection Type"] == report_category].copy()
-            if category_df.empty:
-                continue
-            safe_name = report_category.lower().replace(" ", "_")
-            st.markdown(f"**{report_category}** — {len(category_df)} recorded asset inspections")
+        report_categories = list(PROCESS_CATEGORIES.keys())
+        selected_report_category = st.selectbox(
+            "Select inspection type",
+            report_categories,
+            key=f"separate_report_category_{plant.id}",
+        )
+        category_df = detailed_df[
+            detailed_df["Inspection Type"] == selected_report_category
+        ].copy()
+        safe_name = selected_report_category.lower().replace(" ", "_")
+        st.markdown(
+            f"**{selected_report_category}** — "
+            f"{len(category_df)} recorded asset inspections"
+        )
 
-            if report_category == "Daily Inspection":
-                daily_date = st.date_input(
-                    "Choose daily inspection date",
-                    value=min(max(end, date(2017, 1, 1)), date.today()),
-                    min_value=date(2017, 1, 1),
-                    max_value=date.today(),
-                    key=f"daily_report_calendar_{plant.id}",
-                    help="Select a date to generate that day's inverter inspection report.",
-                )
-                day_df = category_df[
-                    pd.to_datetime(category_df["Inspection Date"]).dt.date == daily_date
-                ].copy()
-                if day_df.empty:
-                    st.info(f"No Daily Inspection records were found for {daily_date:%d %B %Y}.")
-                else:
-                    st.caption(f"Daily report — {daily_date:%d %B %Y} ({len(day_df)} records)")
-                    dx, dp = st.columns(2)
-                    dx.download_button(
-                        f"⬇️ {daily_date:%d %b %Y} Daily Excel",
-                        _excel_bytes(_inspection_report_table_df(day_df), "Daily Inspection"),
-                        f"{plant.code.lower()}_daily_inspection_{daily_date:%Y%m%d}.xlsx",
-                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                        key=f"daily_excel_{plant.id}_{daily_date:%Y%m%d}",
-                        use_container_width=True,
-                    )
-                    dp.download_button(
-                        f"📄 {daily_date:%d %b %Y} Daily PDF",
-                        _detailed_inspection_pdf_bytes(day_df, plant, daily_date, daily_date),
-                        f"{plant.code.lower()}_daily_inspection_{daily_date:%Y%m%d}.pdf",
-                        "application/pdf",
-                        key=f"daily_pdf_{plant.id}_{daily_date:%Y%m%d}",
-                        use_container_width=True,
-                    )
-                continue
-
+        if selected_report_category == "Daily Inspection":
+            daily_date = st.date_input(
+                "Select inspection date",
+                value=min(max(end, date(2017, 1, 1)), date.today()),
+                min_value=date(2017, 1, 1),
+                max_value=date.today(),
+                key=f"daily_report_calendar_{plant.id}",
+                help="Select the date for the daily inverter and safety inspection report.",
+            )
+            selected_df = category_df[
+                pd.to_datetime(category_df["Inspection Date"]).dt.date == daily_date
+            ].copy()
+            period_start = period_end = daily_date
+            period_key = daily_date.strftime("%Y%m%d")
+            period_label = f"{daily_date:%d %B %Y}"
+        elif selected_report_category == "AC Inspection":
             inspection_dates = pd.to_datetime(category_df["Inspection Date"])
-            if report_category == "AC Inspection":
-                # AC reports follow Jan-Apr, May-Aug and Sep-Dec reporting periods.
-                category_df["_period"] = inspection_dates.dt.year.astype(str) + "-P" + (
-                    ((inspection_dates.dt.month - 1) // 4) + 1
-                ).astype(str)
-                period_keys = sorted(category_df["_period"].unique())
-                for period_key in period_keys:
-                    period_df = category_df[category_df["_period"] == period_key].drop(columns=["_period"]).copy()
-                    year_value, period_value = period_key.split("-P")
-                    first_month = (int(period_value) - 1) * 4 + 1
-                    period_start = date(int(year_value), first_month, 1)
-                    next_month_index = first_month - 1 + 4
-                    next_year = int(year_value) + next_month_index // 12
-                    next_month = next_month_index % 12 + 1
-                    period_end = min(end, date(next_year, next_month, 1) - timedelta(days=1))
-                    period_start = max(start, period_start)
-                    period_label = f"{period_start:%b %Y} – {period_end:%b %Y}"
-                    st.caption(f"Four-month report — {period_label} ({len(period_df)} records)")
-                    ax, ap = st.columns(2)
-                    ax.download_button(
-                        f"⬇️ {period_key} AC Excel",
-                        _excel_bytes(_inspection_report_table_df(period_df), "AC Inspection"),
-                        f"{plant.code.lower()}_ac_inspection_{period_key.lower()}.xlsx",
-                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                        key=f"ac_period_excel_{plant.id}_{period_key}",
-                        use_container_width=True,
-                    )
-                    ap.download_button(
-                        f"📄 {period_key} AC PDF",
-                        _detailed_inspection_pdf_bytes(period_df, plant, period_start, period_end),
-                        f"{plant.code.lower()}_ac_inspection_{period_key.lower()}.pdf",
-                        "application/pdf",
-                        key=f"ac_period_pdf_{plant.id}_{period_key}",
-                        use_container_width=True,
-                    )
-                continue
-
-            # Select the reporting month and year for all other monthly inspections.
-            # Keep a consistent historical year range even when no records
-            # exist in the currently selected top-level From/To period.
-            available_years = list(range(2026, 2016, -1))
+            available_periods = sorted({
+                f"{stamp.year}-P{((stamp.month - 1) // 4) + 1}"
+                for stamp in inspection_dates
+            })
+            period_options = available_periods or [
+                f"{end.year}-P{((end.month - 1) // 4) + 1}"
+            ]
+            selected_period = st.selectbox(
+                "Select four-month period",
+                period_options,
+                key=f"ac_report_period_{plant.id}",
+            )
+            year_value, period_value = selected_period.split("-P")
+            first_month = (int(period_value) - 1) * 4 + 1
+            next_month_index = first_month - 1 + 4
+            next_year = int(year_value) + next_month_index // 12
+            next_month = next_month_index % 12 + 1
+            period_start = date(int(year_value), first_month, 1)
+            period_end = date(next_year, next_month, 1) - timedelta(days=1)
+            selected_dates = pd.to_datetime(category_df["Inspection Date"])
+            selected_df = category_df[
+                (selected_dates.dt.year == int(year_value))
+                & (((selected_dates.dt.month - 1) // 4 + 1) == int(period_value))
+            ].copy()
+            period_key = selected_period.lower()
+            period_label = f"{period_start:%b %Y} – {period_end:%b %Y}"
+        else:
+            inspection_dates = pd.to_datetime(category_df["Inspection Date"])
+            available_years = list(range(date.today().year, 2016, -1))
             year_col, month_col = st.columns(2)
             with year_col:
                 selected_year = st.selectbox(
-                    f"{report_category} report year",
+                    "Select year",
                     available_years,
                     key=f"inspection_report_year_{plant.id}_{safe_name}",
                 )
             with month_col:
                 selected_month = st.selectbox(
-                    f"{report_category} report month",
+                    "Select month",
                     list(range(1, 13)),
                     format_func=lambda month: date(2000, month, 1).strftime("%B"),
                     key=f"inspection_report_month_{plant.id}_{safe_name}",
                 )
-            month_df = category_df[
-                (inspection_dates.dt.year == selected_year) &
-                (inspection_dates.dt.month == selected_month)
+            selected_df = category_df[
+                (inspection_dates.dt.year == selected_year)
+                & (inspection_dates.dt.month == selected_month)
             ].copy()
-            month_start = date(int(selected_year), int(selected_month), 1)
-            month_end = (
+            period_start = date(int(selected_year), int(selected_month), 1)
+            period_end = (
                 date(int(selected_year) + 1, 1, 1) - timedelta(days=1)
                 if int(selected_month) == 12
                 else date(int(selected_year), int(selected_month) + 1, 1) - timedelta(days=1)
             )
-            month_key = month_start.strftime("%Y-%m")
-            if month_df.empty:
-                st.info(f"No {report_category} records were found for {month_start:%B %Y}.")
-            else:
-                st.caption(f"Monthly report — {month_start:%B %Y} ({len(month_df)} records)")
-                mx, mp = st.columns(2)
-                mx.download_button(
-                    f"⬇️ {month_key} {report_category} Excel",
-                    _excel_bytes(_inspection_report_table_df(month_df), report_category[:31]),
-                    f"{plant.code.lower()}_{safe_name}_{month_key}.xlsx",
-                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    key=f"inspection_month_excel_{plant.id}_{safe_name}_{month_key}",
-                    use_container_width=True,
-                )
-                mp.download_button(
-                    f"📄 {month_key} {report_category} PDF",
-                    _detailed_inspection_pdf_bytes(month_df, plant, month_start, month_end),
-                    f"{plant.code.lower()}_{safe_name}_{month_key}.pdf",
-                    "application/pdf",
-                    key=f"inspection_month_pdf_{plant.id}_{safe_name}_{month_key}",
-                    use_container_width=True,
-                )
+            period_key = period_start.strftime("%Y-%m")
+            period_label = period_start.strftime("%B %Y")
+
+        if selected_df.empty:
+            st.info(
+                f"No {selected_report_category} records were found for {period_label}."
+            )
+        else:
+            st.caption(
+                f"{period_label} — {len(selected_df)} recorded asset inspections"
+            )
+            report_excel, report_pdf, report_word = st.columns(3)
+            report_excel.download_button(
+                "⬇️ Download Excel",
+                _excel_bytes(
+                    _inspection_report_table_df(selected_df),
+                    selected_report_category[:31],
+                ),
+                f"{plant.code.lower()}_{safe_name}_{period_key}.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                key=f"separate_report_excel_{plant.id}_{safe_name}_{period_key}",
+                use_container_width=True,
+            )
+            report_pdf.download_button(
+                "📄 Download PDF",
+                _detailed_inspection_pdf_bytes(
+                    selected_df, plant, period_start, period_end
+                ),
+                f"{plant.code.lower()}_{safe_name}_{period_key}.pdf",
+                "application/pdf",
+                key=f"separate_report_pdf_{plant.id}_{safe_name}_{period_key}",
+                use_container_width=True,
+            )
+            report_word.download_button(
+                "📝 Download Word",
+                _inspection_report_docx_bytes(
+                    _inspection_report_table_df(selected_df),
+                    f"{selected_report_category} — {period_label}",
+                ),
+                f"{plant.code.lower()}_{safe_name}_{period_key}.docx",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                key=f"separate_report_word_{plant.id}_{safe_name}_{period_key}",
+                use_container_width=True,
+            )
     else:
         st.info(f"No maintenance inspection records were found from {start:%d %B %Y} to {end:%d %B %Y}.")
 
@@ -7224,23 +7306,15 @@ def approvals_page(db, user, plant):
         "AC Inspection": "AC Inspection",
         "Civil Works": "Civil Works",
     }
-    # Keep each approval tab in its own generously spaced column.
-    for row_start in range(0, len(categories), 3):
-        row_categories = categories[row_start:row_start + 3]
-        tab_cols = st.columns(3, gap="medium")
-        for col, category in zip(tab_cols, row_categories):
-            count = sum(1 for rec in pending if rec.category == category)
-            with col:
-                if st.button(
-                    f"{tab_labels[category]} ({count})",
-                    key=f"approval_tab_{category}",
-                    use_container_width=True,
-                    type="primary" if category == selected else "secondary",
-                ):
-                    st.session_state.approval_category = category
-                    st.rerun()
+    selected = st.selectbox(
+        "Select inspection type",
+        categories,
+        index=categories.index(selected),
+        format_func=lambda category: tab_labels[category],
+        key="approval_category_selector",
+    )
+    st.session_state.approval_category = selected
 
-    st.markdown('<div class="inspection-tabs-line"></div>', unsafe_allow_html=True)
     category_pending = [rec for rec in pending if rec.category == selected]
     category_reviewed = [rec for rec in reviewed if rec.category == selected]
     st.subheader(f"{tab_labels[selected]} — {filter_date:%d %b %Y}")
@@ -7356,27 +7430,16 @@ def approvals_page(db, user, plant):
                 )
                 st.info("View-only for administrators. An authorised engineer must accept or decline this inspection.")
 
-    if selected in ("Daily Inspection", "Inverter Inspection"):
-        # Show inverter-based inspection records as individual tabs, matching the
-        # Inverter & Safety Checks approval layout. Daily safety checks live on INV-01.
-        inverter_tabs = asset_list(plant, "Inverter")
-        for inv_tab, asset_id in zip(st.tabs(inverter_tabs), inverter_tabs):
-            with inv_tab:
-                record = next((r for r in category_pending if r.asset_id == asset_id), None)
-                if record:
-                    render_pending_record(record)
-                else:
-                    old = next((r for r in category_reviewed if r.asset_id == asset_id), None)
-                    if old:
-                        st.info(f"This inspection is {old.approval_status.lower()} for {filter_date:%d %b %Y}.")
-                        render_checklist_summary(old)
-                    else:
-                        st.caption(f"No inspection record for {asset_id} on {filter_date:%d %b %Y}.")
-    elif category_pending:
+    if category_pending:
+        # Show each asset inspection as a checklist card in one continuous view,
+        # rather than splitting inverter inspections into ten separate tabs.
         for rec in category_pending:
             render_pending_record(rec)
     else:
-        st.success(f"No {selected.lower()} inspections are waiting for approval on {filter_date:%d %b %Y}.")
+        st.success(
+            f"No {selected.lower()} inspections are waiting for approval "
+            f"on {filter_date:%d %b %Y}."
+        )
 
     st.markdown(f"### Reviewed {tab_labels[selected]}")
     if not category_reviewed:
