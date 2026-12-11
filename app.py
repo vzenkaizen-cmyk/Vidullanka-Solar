@@ -5,7 +5,7 @@ import io
 import json   
 import base64  
 import uuid       
-import hashlib   
+import hashlib  
 import hmac
 import smtplib 
 from datetime import date, datetime, timedelta 
@@ -7397,6 +7397,96 @@ def approvals_page(db, user, plant):
         else:
             st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
 
+    def render_daily_inspection_checklist(records):
+        """Render all Daily Inspection records as one CHK-001-style checklist."""
+        records_by_asset = {rec.asset_id: rec for rec in records}
+        ordered_assets = sorted(records_by_asset, key=lambda asset: (asset != "INV-01", asset))
+
+        def item_result(rec, item):
+            if rec is None:
+                return "○ Not recorded", ""
+            details = parse_details(rec)
+            saved_items = details.get("items", {}) if isinstance(details, dict) else {}
+            saved = saved_items.get(item)
+            reason = str(saved_items.get(f"{item}__reason", "") or "").strip()
+            if item == "Inverter DC & AC Parameters":
+                saved = saved_items.get("Inverter AC, DC Parameters", saved)
+                reason = str(saved_items.get("Inverter AC, DC Parameters__reason", reason) or "").strip()
+            if item == "All CCTV Cameras Functioning":
+                legacy_cctv = ["CCTV powercable", "DVR", "CCTV UPS", "CCTV Camera", "CCTV Monitor"]
+                legacy_values = [saved_items.get(key) for key in legacy_cctv if key in saved_items]
+                if legacy_values and any(value in ("RED", "Not Done", "Failed") for value in legacy_values):
+                    saved, reason = "RED", "One or more previous CCTV checks were marked Not OK."
+                elif len(legacy_values) == len(legacy_cctv) and all(
+                    value in ("GREEN", "OK / Green", "Completed", "DONE") for value in legacy_values
+                ):
+                    saved = "GREEN"
+            if saved in ("GREEN", "OK / Green", "Completed", "DONE"):
+                return "✓ OK", ""
+            if saved in ("RED", "Not Done", "Failed"):
+                return "✗ Not OK", reason
+            return "○ Not recorded", ""
+
+        checklist_rows = []
+        site_record = records_by_asset.get("INV-01")
+        site_items = {"Weather Station Signal", "All CCTV Cameras Functioning",
+                      "Lightning Arresters", "Plant Fire Extinguisher"}
+        for official_item in PROCESS_CATEGORIES["Daily Inspection"]["items"]:
+            item = official_item.strip()
+            if item in site_items:
+                result, reason = item_result(site_record, official_item)
+                checklist_rows.append({"Checklist item": item, "Inverter": "Site-wide",
+                                       "Result": result, "Issue / reason": reason})
+            else:
+                for asset in ordered_assets:
+                    result, reason = item_result(records_by_asset[asset], official_item)
+                    checklist_rows.append({"Checklist item": item, "Inverter": asset,
+                                           "Result": result, "Issue / reason": reason})
+        st.markdown("**Daily Inspection Checklist — VLL/HRN2/CHK-001**")
+        st.dataframe(pd.DataFrame(checklist_rows), hide_index=True, use_container_width=True)
+
+    def render_daily_record_approval(rec):
+        """Keep the existing per-inverter approval decision without tabs."""
+        with st.container(border=True):
+            st.markdown(f"**{rec.asset_id}**")
+            st.caption(f"Submitted by: {workers.get(rec.worker_id, 'Unassigned')} • Record status: {rec.status}")
+            if user.role == "engineer":
+                signature = user.full_name.strip()
+                st.text_input("Engineer Full Name", value=signature,
+                              key=f"engineer_sig_{rec.id}", disabled=True)
+                comment = st.text_area("Approval comment", key=f"approval_comment_{rec.id}",
+                                       placeholder="Optional for approval; required for decline")
+                a, b = st.columns(2)
+                if a.button("✅ Accept & Sign", key=f"approve_{rec.id}", type="primary",
+                            use_container_width=True):
+                    rec.approval_status = "Approved"
+                    rec.approved_by = user.id
+                    rec.approved_at = datetime.utcnow()
+                    rec.approval_signature = signature
+                    rec.approval_comment = comment.strip()
+                    db.commit()
+                    st.success(f"{rec.asset_id} approved and electronically signed.")
+                    st.rerun()
+                if b.button("🔴 Decline", key=f"decline_{rec.id}", use_container_width=True):
+                    if not comment.strip():
+                        st.error("Add a reason when declining an inspection.")
+                    else:
+                        rec.approval_status = "Declined"
+                        rec.approved_by = user.id
+                        rec.approved_at = datetime.utcnow()
+                        rec.approval_signature = signature
+                        rec.approval_comment = comment.strip()
+                        db.commit()
+                        st.warning(f"{rec.asset_id} declined and returned for correction.")
+                        st.rerun()
+            else:
+                st.text_input("Engineer Full Name", value=rec.approval_signature or "Awaiting engineer review",
+                              key=f"admin_engineer_sig_{rec.id}", disabled=True)
+                st.text_area("Approval comment", value=rec.approval_comment or "",
+                             key=f"admin_approval_comment_{rec.id}",
+                             placeholder="No comment submitted yet", disabled=True)
+                st.info("View-only for administrators. An authorised engineer must accept or decline this inspection.")
+
     def render_pending_record(rec):
         with st.container(border=True):
             st.markdown(f"### {rec.category} • {rec.asset_id}")
@@ -7459,16 +7549,12 @@ def approvals_page(db, user, plant):
 
     if category_pending:
         if selected == "Daily Inspection":
-            # Engineers can switch directly between inverter approvals without
-            # scrolling through every submitted inverter record.
-            ordered_pending = sorted(
-                category_pending,
-                key=lambda rec: (rec.asset_id != "INV-01", rec.asset_id),
-            )
-            approval_tabs = st.tabs([rec.asset_id for rec in ordered_pending])
-            for approval_tab, rec in zip(approval_tabs, ordered_pending):
-                with approval_tab:
-                    render_pending_record(rec)
+            # Show all inverter and site-safety checks in one checklist view.
+            # Approval decisions remain individually linked to each inverter record.
+            render_daily_inspection_checklist(category_pending)
+            st.markdown("**Engineer Approval**")
+            for rec in sorted(category_pending, key=lambda r: r.asset_id):
+                render_daily_record_approval(rec)
         else:
             for rec in category_pending:
                 render_pending_record(rec)
@@ -7483,30 +7569,49 @@ def approvals_page(db, user, plant):
         st.caption("No approved or declined inspection records for this inspection type and date yet.")
     else:
         if selected == "Daily Inspection":
-            ordered_reviewed = sorted(
-                category_reviewed,
-                key=lambda rec: (rec.asset_id != "INV-01", rec.asset_id),
-            )
-            reviewed_tabs = st.tabs([f"{rec.asset_id} • {rec.approval_status}" for rec in ordered_reviewed])
-            reviewed_contexts = zip(reviewed_tabs, ordered_reviewed)
+            render_daily_inspection_checklist(category_reviewed)
+            for rec in sorted(category_reviewed, key=lambda r: r.asset_id):
+                with st.expander(
+                    f"{rec.asset_id} • {rec.approval_status} • {rec.approved_at or 'Review date unavailable'}"
+                ):
+                    state = "Approved" if rec.approval_status == "Approved" else "Declined"
+                    cls = "good" if state == "Approved" else "bad"
+                    st.markdown(
+                        f"**Status:** <span class='{cls}'>{state}</span> "
+                        f"&nbsp; • &nbsp; **Reviewed by:** {workers.get(rec.approved_by, '—')}",
+                        unsafe_allow_html=True,
+                    )
+                    st.write(
+                        f"**Inspection date:** {rec.task_date:%d %b %Y} "
+                        f"• **Submitted by:** {workers.get(rec.worker_id, 'Unassigned')}"
+                    )
+                    st.text_input("Electronic signature", value=rec.approval_signature or "",
+                                  key=f"review_sig_{rec.id}", disabled=True)
+                    st.text_area("Approval comment", value=rec.approval_comment or "",
+                                 key=f"review_comment_{rec.id}", disabled=True)
         else:
-            reviewed_contexts = ((None, rec) for rec in category_reviewed)
-        for reviewed_tab, rec in reviewed_contexts:
-            if reviewed_tab is None:
-                context = st.expander(f"{rec.task_date:%d %b %Y} • {rec.asset_id} • {rec.approval_status}")
-            else:
-                context = reviewed_tab
-            with context:
-                state = "Approved" if rec.approval_status == "Approved" else "Declined"
-                cls = "good" if state == "Approved" else "bad"
-                st.markdown(f"**Status:** <span class='{cls}'>{state}</span> &nbsp; • &nbsp; **Reviewed by:** {workers.get(rec.approved_by, '—')} &nbsp; • &nbsp; **Reviewed:** {rec.approved_at or '—'}", unsafe_allow_html=True)
-                st.write(f"**Inspection date:** {rec.task_date:%d %b %Y} • **Submitted by:** {workers.get(rec.worker_id, 'Unassigned')}")
-                render_checklist_summary(rec)
-                st.text_input("Electronic signature", value=rec.approval_signature or "", key=f"review_sig_{rec.id}", disabled=True)
-                st.text_area("Approval comment", value=rec.approval_comment or "", key=f"review_comment_{rec.id}", disabled=True)
+            for rec in category_reviewed:
+                with st.expander(
+                    f"{rec.task_date:%d %b %Y} • {rec.asset_id} • {rec.approval_status}"
+                ):
+                    state = "Approved" if rec.approval_status == "Approved" else "Declined"
+                    cls = "good" if state == "Approved" else "bad"
+                    st.markdown(
+                        f"**Status:** <span class='{cls}'>{state}</span> "
+                        f"&nbsp; • &nbsp; **Reviewed by:** {workers.get(rec.approved_by, '—')} "
+                        f"&nbsp; • &nbsp; **Reviewed:** {rec.approved_at or '—'}",
+                        unsafe_allow_html=True,
+                    )
+                    st.write(
+                        f"**Inspection date:** {rec.task_date:%d %b %Y} "
+                        f"• **Submitted by:** {workers.get(rec.worker_id, 'Unassigned')}"
+                    )
+                    render_checklist_summary(rec)
+                    st.text_input("Electronic signature", value=rec.approval_signature or "",
+                                  key=f"review_sig_{rec.id}", disabled=True)
+                    st.text_area("Approval comment", value=rec.approval_comment or "",
+                                 key=f"review_comment_{rec.id}", disabled=True)
 
-
-# ============================================================
 # Admin settings
 
 def admin_page(db):
