@@ -1,7 +1,7 @@
 
 import os    
-import re     
-import io       
+import re    
+import io      
 import json   
 import base64  
 import uuid       
@@ -465,15 +465,15 @@ PROCESS_CATEGORIES = {
     "Daily Inspection": {
         "frequency": "Daily",
         "asset_type": "Inverter",
+        # Aligned with VLL/HRN2/CHK-001 Daily Inspection Checklist.
+        # Weather station and site-safety checks are recorded once under INV-01;
+        # the three inverter checks are recorded separately for every inverter.
         "items": [
+            "Weather Station Signal",
             "Inverter Communication",
             "Inverter Fan",
-            "Inverter AC, DC Parameters",
-            "CCTV powercable",
-            "DVR",
-            "CCTV UPS",
-            "CCTV Camera",
-            "CCTV Monitor",
+            "Inverter DC & AC Parameters",
+            "All CCTV Cameras Functioning",
             "Lightning Arresters ",
             "Plant Fire Extinguisher",
         ],
@@ -4710,17 +4710,34 @@ def _inspection_saved_item(old_record, item):
         return "UNRECORDED", ""
     details = parse_details(old_record)
     items = details.get("items", {}) if isinstance(details, dict) else {}
-    if item not in items:
+    # Backward compatibility for Daily Inspection records saved before CHK-001
+    # was aligned to the official seven-item checklist.
+    legacy_keys = {
+        "Inverter DC & AC Parameters": ["Inverter AC, DC Parameters"],
+    }
+    if item == "All CCTV Cameras Functioning":
+        old_cctv = ["CCTV powercable", "DVR", "CCTV UPS", "CCTV Camera", "CCTV Monitor"]
+        old_values = [items.get(key) for key in old_cctv if key in items]
+        if old_values:
+            if any(value in ("RED", "Not Done", "Failed") for value in old_values):
+                return "RED", "One or more legacy CCTV checks were marked Not OK."
+            if len(old_values) == len(old_cctv) and all(
+                value in ("OK / Green", "GREEN", "Completed", "DONE") for value in old_values
+            ):
+                return "GREEN", ""
+    lookup_keys = [item] + legacy_keys.get(item, [])
+    saved_key = next((key for key in lookup_keys if key in items), None)
+    if saved_key is None:
         return "UNRECORDED", ""
 
-    saved = items.get(item)
+    saved = items.get(saved_key)
     if saved in ("OK / Green", "GREEN", "Completed", "DONE"):
         status = "GREEN"
     elif saved in ("RED", "Not Done", "Failed"):
         status = "RED"
     else:
         status = "UNRECORDED"
-    return status, str(items.get(f"{item}__reason", "") or "")
+    return status, str(items.get(f"{saved_key}__reason", items.get(f"{item}__reason", "")) or "")
 
 
 def _inspection_display_item(item):
@@ -4762,11 +4779,9 @@ def _inspection_groups(category, assets):
     cfg = PROCESS_CATEGORIES[category]
 
     if category == "Daily Inspection":
-        one_inverter = [assets[0]] if assets else ["INV-01"]
-        return [
-            ("🔌 Inverter Checks", cfg["items"][:3], list(assets)),
-            ("🛡️ Safety Checks", cfg["items"][3:], one_inverter),
-        ]
+        # One group allows the entry page to render a single row of inverter tabs.
+        # Site-wide checks are displayed only in the INV-01 tab.
+        return [("Daily Inspection Checklist", cfg["items"], list(assets))]
 
     if category == "AC Inspection":
         return [
@@ -5098,74 +5113,54 @@ def _render_inspection_category(db, user, plant, category):
                 continue
 
             if category == "Daily Inspection":
-                # Each inverter is shown once, with its applicable checks beneath it.
-                # Site Safety & Security checks intentionally apply only to INV-01.
-                is_safety_group = group_title.startswith("🛡️")
-                if is_safety_group:
-                    asset_rows = [group_assets[0] if group_assets else "INV-01"]
-                    asset_tab_labels = ["Site Safety • INV-01"]
-                else:
-                    asset_rows = group_assets
-                    asset_tab_labels = asset_rows
-
-                # Keep each inverter's checklist in its own tab to avoid a long
-                # vertically stacked inspection page. Safety checks remain only
-                # under INV-01 and are not duplicated across the other inverters.
-                inverter_tabs = st.tabs(asset_tab_labels) if len(asset_rows) > 1 or is_safety_group else [st.container()]
+                # One tab per inverter keeps the daily checklist compact.
+                # INV-01 also contains the site-wide weather/CCTV/safety checks;
+                # those checks are not duplicated across every inverter.
+                asset_rows = group_assets or ["INV-01"]
+                inverter_tabs = st.tabs(asset_rows) if len(asset_rows) > 1 else [st.container()]
+                inverter_items = [
+                    "Inverter Communication",
+                    "Inverter Fan",
+                    "Inverter DC & AC Parameters",
+                ]
+                site_items = [
+                    "Weather Station Signal",
+                    "All CCTV Cameras Functioning",
+                    "Lightning Arresters ",
+                    "Plant Fire Extinguisher",
+                ]
                 for asset_tab, asset in zip(inverter_tabs, asset_rows):
                     with asset_tab:
-                        if not is_safety_group:
-                            st.markdown(
-                                f'<div class="inspection-asset-box">{asset}</div>',
-                                unsafe_allow_html=True,
-                            )
+                        st.markdown(
+                            f'<div class="inspection-asset-box">{asset}</div>',
+                            unsafe_allow_html=True,
+                        )
                         old_record = old_records.get(asset)
-                        for item in group_items:
+                        st.markdown("**Inverter Checks**")
+                        for item in inverter_items:
                             item_index = item_index_map[item]
-
-                            # Display the five CCTV checks as compact cards to reduce scrolling.
-                            cctv_items = (
-                                "CCTV powercable", "DVR", "CCTV UPS",
-                                "CCTV Camera", "CCTV Monitor",
-                            )
-                            if item == cctv_items[0]:
-                                st.markdown("**4. CCTV Checks**")
-                                cctv_cols = st.columns(3, gap="small")
-                                for cctv_index, cctv_item in enumerate(cctv_items):
-                                    with cctv_cols[cctv_index % 3]:
-                                        cctv_item_index = item_index_map[cctv_item]
-                                        st.markdown(
-                                            '<div class="cctv-check-card">',
-                                            unsafe_allow_html=True,
-                                        )
-                                        st.markdown(
-                                            f'<div class="inspection-item-name">{_inspection_display_item(cctv_item)}</div>',
-                                            unsafe_allow_html=True,
-                                        )
-                                        _render_inspection_status(
-                                            db, user, plant, category, task_date, cctv_item,
-                                            cctv_item_index, asset, old_record, values, reason_widgets,
-                                        )
-                                        st.markdown('</div>', unsafe_allow_html=True)
-                                continue
-                            if item in cctv_items:
-                                continue
-                            if item == "Lightning Arresters ":
-                                display_label = "5. Lightning Arrester"
-                            elif item == "Plant Fire Extinguisher":
-                                display_label = "6. Plant Fire Extinguisher"
-                            else:
-                                display_label = f"{item_index_map[item] + 1}. {_inspection_display_item(item)}"
-
                             st.markdown(
-                                f'<div class="inspection-item-name" '
-                                f'style="margin-top:8px;font-weight:400;">{display_label}</div>',
+                                f'<div class="inspection-item-name">{item_index + 1}. '
+                                f'{_inspection_display_item(item)}</div>',
                                 unsafe_allow_html=True,
                             )
                             _render_inspection_status(
                                 db, user, plant, category, task_date, item,
                                 item_index, asset, old_record, values, reason_widgets,
                             )
+                        if asset == "INV-01":
+                            st.markdown("**Site and Safety Checks**")
+                            for item in site_items:
+                                item_index = item_index_map[item]
+                                st.markdown(
+                                    f'<div class="inspection-item-name">{item_index + 1}. '
+                                    f'{_inspection_display_item(item)}</div>',
+                                    unsafe_allow_html=True,
+                                )
+                                _render_inspection_status(
+                                    db, user, plant, category, task_date, item,
+                                    item_index, asset, old_record, values, reason_widgets,
+                                )
                         st.markdown('<div class="inspection-item-divider"></div>', unsafe_allow_html=True)
                 continue
 
@@ -5308,8 +5303,12 @@ def _render_inspection_category(db, user, plant, category):
                     merged_items[item] = "RED"
                     merged_items[f"{item}__reason"] = asset_values.get(f"{item}__reason", "").strip()
 
+            expected_items = (
+                cfg["items"] if category != "Daily Inspection" or asset == "INV-01"
+                else ["Inverter Communication", "Inverter Fan", "Inverter DC & AC Parameters"]
+            )
             recorded_items = [
-                item for item in cfg["items"]
+                item for item in expected_items
                 if merged_items.get(item) in ("GREEN", "RED", "OK / Green", "Completed", "DONE", "Not Done", "Failed")
             ]
 
@@ -5322,8 +5321,8 @@ def _render_inspection_category(db, user, plant, category):
                     removed_count += 1
                 continue
 
-            all_recorded = len(recorded_items) == len(cfg["items"])
-            any_red = any(merged_items.get(item) in ("RED", "Not Done", "Failed") for item in cfg["items"])
+            all_recorded = len(recorded_items) == len(expected_items)
+            any_red = any(merged_items.get(item) in ("RED", "Not Done", "Failed") for item in expected_items)
             any_red = any_red or any(
                 str(value).strip().lower() == "not ok"
                 for key, value in merged_items.items()
@@ -7334,27 +7333,50 @@ def approvals_page(db, user, plant):
         rows = []
         for item in PROCESS_CATEGORIES[rec.category]["items"]:
             saved = saved_items.get(item)
+            reason = str(saved_items.get(f"{item}__reason", "") or "").strip()
+            if rec.category == "Daily Inspection" and item == "Inverter DC & AC Parameters":
+                saved = saved_items.get("Inverter AC, DC Parameters", saved)
+                reason = str(saved_items.get("Inverter AC, DC Parameters__reason", reason) or "").strip()
+            elif rec.category == "Daily Inspection" and item == "All CCTV Cameras Functioning":
+                legacy_cctv = ["CCTV powercable", "DVR", "CCTV UPS", "CCTV Camera", "CCTV Monitor"]
+                legacy_values = [saved_items.get(key) for key in legacy_cctv if key in saved_items]
+                if legacy_values and any(value in ("RED", "Not Done", "Failed") for value in legacy_values):
+                    saved = "RED"
+                    reason = "One or more previous CCTV checks were marked Not OK."
+                elif len(legacy_values) == len(legacy_cctv) and all(
+                    value in ("GREEN", "OK / Green", "Completed", "DONE") for value in legacy_values
+                ):
+                    saved = "GREEN"
             if saved in ("GREEN", "OK / Green", "Completed", "DONE"):
                 result = "✓ OK"
             elif saved in ("RED", "Not Done", "Failed"):
                 result = "✗ Not OK"
             else:
                 result = "○ Not recorded"
-            reason = str(saved_items.get(f"{item}__reason", "") or "").strip()
             rows.append({"Checklist item": item.strip(), "Supervisor result": result,
                          "Issue / reason": reason if result == "✗ Not OK" else ""})
 
-        # Separate the equipment and safety groups so engineers can scan each table quickly.
+        # Daily Inspection approval follows the official CHK-001 checklist.
+        # Each inverter tab shows its three inverter checks; INV-01 also shows
+        # the site-wide weather, CCTV and safety checks.
         if rec.category == "Daily Inspection":
+            if rec.asset_id == "INV-01":
+                site_names = {
+                    "Weather Station Signal", "All CCTV Cameras Functioning",
+                    "Lightning Arresters", "Plant Fire Extinguisher",
+                }
+                site_rows = [row for row in rows if row["Checklist item"] in site_names]
+                inverter_rows = [row for row in rows if row["Checklist item"] not in site_names]
+            else:
+                inverter_rows = [row for row in rows if row["Checklist item"] in {
+                    "Inverter Communication", "Inverter Fan", "Inverter DC & AC Parameters"
+                }]
+                site_rows = []
             st.markdown("**Inverter Checks**")
-            st.dataframe(pd.DataFrame(rows[:3]), hide_index=True, use_container_width=True)
-            st.markdown("**Safety Checks**")
-            st.markdown("**4. CCTV Checks**")
-            st.dataframe(pd.DataFrame(rows[3:8]), hide_index=True, use_container_width=True)
-            st.markdown("**5. Lightning Arrester**")
-            st.dataframe(pd.DataFrame(rows[8:9]), hide_index=True, use_container_width=True)
-            st.markdown("**6. Plant Fire Extinguisher**")
-            st.dataframe(pd.DataFrame(rows[9:10]), hide_index=True, use_container_width=True)
+            st.dataframe(pd.DataFrame(inverter_rows), hide_index=True, use_container_width=True)
+            if site_rows:
+                st.markdown("**Site and Safety Checks**")
+                st.dataframe(pd.DataFrame(site_rows), hide_index=True, use_container_width=True)
         elif rec.category == "AC Inspection":
             outdoor_rows = [row for row in rows if any(
                 str(item).strip() == row["Checklist item"] and str(item).strip().startswith("Outdoor -")
@@ -7436,10 +7458,20 @@ def approvals_page(db, user, plant):
                 st.info("View-only for administrators. An authorised engineer must accept or decline this inspection.")
 
     if category_pending:
-        # Show each asset inspection as a checklist card in one continuous view,
-        # rather than splitting inverter inspections into ten separate tabs.
-        for rec in category_pending:
-            render_pending_record(rec)
+        if selected == "Daily Inspection":
+            # Engineers can switch directly between inverter approvals without
+            # scrolling through every submitted inverter record.
+            ordered_pending = sorted(
+                category_pending,
+                key=lambda rec: (rec.asset_id != "INV-01", rec.asset_id),
+            )
+            approval_tabs = st.tabs([rec.asset_id for rec in ordered_pending])
+            for approval_tab, rec in zip(approval_tabs, ordered_pending):
+                with approval_tab:
+                    render_pending_record(rec)
+        else:
+            for rec in category_pending:
+                render_pending_record(rec)
     else:
         st.success(
             f"No {selected.lower()} inspections are waiting for approval "
@@ -7450,11 +7482,25 @@ def approvals_page(db, user, plant):
     if not category_reviewed:
         st.caption("No approved or declined inspection records for this inspection type and date yet.")
     else:
-        for rec in category_reviewed:
-            state = "Approved" if rec.approval_status == "Approved" else "Declined"
-            cls = "good" if state == "Approved" else "bad"
-            with st.expander(f"{rec.task_date:%d %b %Y} • {rec.asset_id} • {state}"):
+        if selected == "Daily Inspection":
+            ordered_reviewed = sorted(
+                category_reviewed,
+                key=lambda rec: (rec.asset_id != "INV-01", rec.asset_id),
+            )
+            reviewed_tabs = st.tabs([f"{rec.asset_id} • {rec.approval_status}" for rec in ordered_reviewed])
+            reviewed_contexts = zip(reviewed_tabs, ordered_reviewed)
+        else:
+            reviewed_contexts = ((None, rec) for rec in category_reviewed)
+        for reviewed_tab, rec in reviewed_contexts:
+            if reviewed_tab is None:
+                context = st.expander(f"{rec.task_date:%d %b %Y} • {rec.asset_id} • {rec.approval_status}")
+            else:
+                context = reviewed_tab
+            with context:
+                state = "Approved" if rec.approval_status == "Approved" else "Declined"
+                cls = "good" if state == "Approved" else "bad"
                 st.markdown(f"**Status:** <span class='{cls}'>{state}</span> &nbsp; • &nbsp; **Reviewed by:** {workers.get(rec.approved_by, '—')} &nbsp; • &nbsp; **Reviewed:** {rec.approved_at or '—'}", unsafe_allow_html=True)
+                st.write(f"**Inspection date:** {rec.task_date:%d %b %Y} • **Submitted by:** {workers.get(rec.worker_id, 'Unassigned')}")
                 render_checklist_summary(rec)
                 st.text_input("Electronic signature", value=rec.approval_signature or "", key=f"review_sig_{rec.id}", disabled=True)
                 st.text_area("Approval comment", value=rec.approval_comment or "", key=f"review_comment_{rec.id}", disabled=True)
