@@ -282,7 +282,7 @@ class MaintenanceReminder(Base):
 
     plant = relationship("Plant", back_populates="reminders")
 
-
+ 
 class PlantOperationsProfile(Base):
     """Editable operating-staff and contact details for each solar site."""
     __tablename__ = "plant_operations_profiles"
