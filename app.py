@@ -7554,59 +7554,82 @@ def approvals_page(db, user, plant):
                     )
 
     def render_category_checklist(records):
-        """Show all assets for one inspection type in a single compact checklist table."""
-        rows = []
-        for rec in sorted(records, key=lambda r: str(r.asset_id)):
-            details = parse_details(rec)
-            if rec.category == "Civil Works":
-                rows.append({
-                    "Asset": rec.asset_id,
-                    "Section": "Civil Works",
-                    "Checklist item": "Description",
-                    "Supervisor result": rec.status or "—",
-                    "Issue / reason": details.get("description", rec.remarks or ""),
-                })
-                continue
+        """Show checklist items as rows and each table/inverter/asset as a column."""
+        records = sorted(
+            records,
+            key=lambda rec: (
+                0 if str(rec.asset_id).upper().startswith(("INV-", "T-")) else 1,
+                re.sub(r"\d+", lambda match: match.group().zfill(6), str(rec.asset_id).upper()),
+            ),
+        )
+        records_by_asset = {str(rec.asset_id): rec for rec in records}
+        asset_columns = [str(rec.asset_id) for rec in records]
 
-            saved_items = details.get("items", {}) if isinstance(details, dict) else {}
-            for item in PROCESS_CATEGORIES[rec.category]["items"]:
-                saved = saved_items.get(item)
-                reason = str(saved_items.get(f"{item}__reason", "") or "").strip()
+        if not records:
+            st.info("No checklist details are available for these records.")
+            return
+
+        if records[0].category == "Civil Works":
+            checklist_rows = [{
+                "Section": "Civil Works",
+                "Checklist item": "Description",
+            }]
+            for asset in asset_columns:
+                rec = records_by_asset[asset]
+                details = parse_details(rec)
+                checklist_rows[0][asset] = details.get("description", rec.remarks or rec.status or "—")
+            st.dataframe(
+                pd.DataFrame(checklist_rows),
+                hide_index=True,
+                use_container_width=True,
+            )
+            return
+
+        # Build a matrix: checklist items run vertically, while each table,
+        # inverter, or other asset is displayed in its own column.
+        item_definitions = []
+        for item in PROCESS_CATEGORIES[records[0].category]["items"]:
+            item_label = str(item).strip()
+            section = ""
+            if records[0].category == "AC Inspection":
+                if item_label.startswith("Outdoor -"):
+                    section = "Outdoor Units"
+                    item_label = item_label.replace("Outdoor -", "", 1).strip()
+                elif item_label.startswith("Indoor -"):
+                    section = "Indoor Units"
+                    item_label = item_label.replace("Indoor -", "", 1).strip()
+            item_definitions.append((str(item), section, item_label))
+
+        matrix_rows = []
+        for original_item, section, item_label in item_definitions:
+            row = {
+                "Section": section,
+                "Checklist item": item_label,
+            }
+            for asset in asset_columns:
+                rec = records_by_asset[asset]
+                details = parse_details(rec)
+                saved_items = details.get("items", {}) if isinstance(details, dict) else {}
+                saved = saved_items.get(original_item)
+                reason = str(saved_items.get(f"{original_item}__reason", "") or "").strip()
 
                 if saved in ("GREEN", "OK / Green", "Completed", "DONE"):
                     result = "✓ OK"
                 elif saved in ("RED", "Not Done", "Failed"):
                     result = "✗ Not OK"
+                    if reason:
+                        result += f" — {reason}"
                 else:
                     result = "○ Not recorded"
+                row[asset] = result
+            matrix_rows.append(row)
 
-                item_label = str(item).strip()
-                section = ""
-                if rec.category == "AC Inspection":
-                    if item_label.startswith("Outdoor -"):
-                        section = "Outdoor Units"
-                        item_label = item_label.replace("Outdoor -", "", 1).strip()
-                    elif item_label.startswith("Indoor -"):
-                        section = "Indoor Units"
-                        item_label = item_label.replace("Indoor -", "", 1).strip()
-
-                rows.append({
-                    "Asset": rec.asset_id,
-                    "Section": section,
-                    "Checklist item": item_label,
-                    "Supervisor result": result,
-                    "Issue / reason": reason if result == "✗ Not OK" else "",
-                })
-
-        if rows:
-            st.dataframe(
-                pd.DataFrame(rows),
-                hide_index=True,
-                use_container_width=True,
-                height=min(560, max(180, 38 * (len(rows) + 1))),
-            )
-        else:
-            st.info("No checklist details are available for these records.")
+        st.dataframe(
+            pd.DataFrame(matrix_rows),
+            hide_index=True,
+            use_container_width=True,
+            height=min(650, max(220, 42 * (len(matrix_rows) + 1))),
+        )
 
     def render_daily_inspection_approval(records, read_only=False):
         """Render one shared sign-off box for all records in the selected inspection type."""
