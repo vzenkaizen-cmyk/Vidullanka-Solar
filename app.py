@@ -5,7 +5,7 @@ import io
 import json     
 import base64   
 import uuid        
-import hashlib   
+import hashlib  
 import hmac
 import smtplib 
 from datetime import date, datetime, timedelta 
@@ -5140,32 +5140,26 @@ def _render_inspection_category(db, user, plant, category):
                     "Lightning Arresters ",
                     "Plant Fire Extinguisher",
                 ]
-                tab_labels = asset_rows + ["Site & Safety Checks"]
-                daily_tabs = st.tabs(tab_labels)
+                # Keep Site & Safety Checks permanently visible instead of placing
+                # it at the far end of the long, horizontally-scrollable inverter tab bar.
+                # The inverter assets remain native tabs; site-wide records continue
+                # to be stored against INV-01 for compatibility with existing reports.
+                site_view_key = f"daily_site_safety_view_{plant.id}_{task_date}"
+                site_view = st.session_state.get(site_view_key, False)
+                nav_left, nav_right = st.columns([5, 2], gap="small")
+                with nav_left:
+                    st.markdown("**Inverter Checks**" if not site_view else "**Site & Safety Checks**")
+                with nav_right:
+                    if st.button(
+                        "← Inverter Checks" if site_view else "Site & Safety Checks",
+                        key=f"daily_site_safety_toggle_{plant.id}_{task_date}",
+                        type="primary" if site_view else "secondary",
+                        use_container_width=True,
+                    ):
+                        st.session_state[site_view_key] = not site_view
+                        st.rerun()
 
-                for inverter_tab, asset in zip(daily_tabs[:-1], asset_rows):
-                    with inverter_tab:
-                        st.markdown(
-                            f'<div class="inspection-asset-box">{asset}</div>',
-                            unsafe_allow_html=True,
-                        )
-                        old_record = old_records.get(asset)
-                        st.markdown("**Inverter Checks**")
-                        for item in inverter_items:
-                            item_index = item_index_map[item]
-                            st.markdown(
-                                f'<div class="inspection-item-name">{item_index + 1}. '
-                                f'{_inspection_display_item(item)}</div>',
-                                unsafe_allow_html=True,
-                            )
-                            _render_inspection_status(
-                                db, user, plant, category, task_date, item,
-                                item_index, asset, old_record, values, reason_widgets,
-                            )
-
-                # Site-wide checks remain stored against INV-01 for compatibility
-                # with existing inspection records and approval/report routines.
-                with daily_tabs[-1]:
+                if site_view:
                     st.markdown("### Site and Safety Checks")
                     site_record = old_records.get("INV-01")
                     site_cols = st.columns(2, gap="large")
@@ -5174,18 +5168,40 @@ def _render_inspection_category(db, user, plant, category):
                         site_items,
                     )):
                         with col:
-                            st.markdown(
-                                f'<div class="inspection-group-item">'
-                                f'<div class="inspection-item-name">{item_index + 1}. '
-                                f'{_inspection_display_item(item)}</div>',
-                                unsafe_allow_html=True,
-                            )
-                            _render_inspection_status(
-                                db, user, plant, category, task_date, item,
-                                item_index_map[item], "INV-01", site_record,
-                                values, reason_widgets,
-                            )
-                            st.markdown("</div>", unsafe_allow_html=True)
+                            with st.container(border=True):
+                                st.markdown(
+                                    f'<div class="inspection-item-name">{item_index + 1}. '
+                                    f'{_inspection_display_item(item)}</div>',
+                                    unsafe_allow_html=True,
+                                )
+                                _render_inspection_status(
+                                    db, user, plant, category, task_date, item,
+                                    item_index_map[item], "INV-01", site_record,
+                                    values, reason_widgets,
+                                )
+                else:
+                    daily_tabs = st.tabs(asset_rows)
+                    for inverter_tab, asset in zip(daily_tabs, asset_rows):
+                        with inverter_tab:
+                            with st.container(border=True):
+                                st.markdown(
+                                    f'<div class="inspection-asset-box">{asset}</div>',
+                                    unsafe_allow_html=True,
+                                )
+                                old_record = old_records.get(asset)
+                                st.markdown("**Inverter Checks**")
+                                for item in inverter_items:
+                                    item_index = item_index_map[item]
+                                    with st.container(border=True):
+                                        st.markdown(
+                                            f'<div class="inspection-item-name">{item_index + 1}. '
+                                            f'{_inspection_display_item(item)}</div>',
+                                            unsafe_allow_html=True,
+                                        )
+                                        _render_inspection_status(
+                                            db, user, plant, category, task_date, item,
+                                            item_index, asset, old_record, values, reason_widgets,
+                                        )
                 continue
 
             # All other inspections are displayed as one continuous checklist.
