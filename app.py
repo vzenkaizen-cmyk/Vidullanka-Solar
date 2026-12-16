@@ -5,7 +5,7 @@ import io
 import json     
 import base64   
 import uuid        
-import hashlib   
+import hashlib  
 import hmac
 import smtplib 
 from datetime import date, datetime, timedelta 
@@ -692,8 +692,9 @@ def seed_database():
             old_hrn.active = False
         if hs1_plant:
             hs1_plant.name = "HRN 1 Solar Power Plant"
-            if hs1_plant.capacity_mw in (None, 0):
-                hs1_plant.capacity_mw = 2
+            # HRN 1's verified installed capacity is 2 MW. Keep the database
+            # metadata aligned even if an older record contains an incorrect zero.
+            hs1_plant.capacity_mw = 2
             # HRN 1 has 80 tables and 10 zones.
             hs1_plant.table_count = 80
             hs1_plant.zone_count = 10
@@ -1389,8 +1390,12 @@ def send_due_reminders(db, plant_id, today=None):
 # ============================================================
 
 def filtered_records(db, plant_id, start_date, end_date, worker_id=None, category="All"):
+    # Include legacy plant IDs that belong to the same site (for example HRN
+    # records created before the site was renamed to HRN 1 / HS1).
+    plant = db.query(Plant).filter(Plant.id == plant_id).first()
+    site_plant_ids = _maintenance_site_plant_ids(db, plant) if plant else [plant_id]
     q = db.query(MaintenanceRecord).filter(
-        MaintenanceRecord.plant_id == plant_id,
+        MaintenanceRecord.plant_id.in_(site_plant_ids),
         MaintenanceRecord.task_date >= start_date,
         MaintenanceRecord.task_date <= end_date,
     )
@@ -1758,11 +1763,15 @@ def display_site_code(plant):
 
 
 def header(plant):
+    # HRN 1 is a 2 MW site; display the verified capacity even while an older
+    # database row is being corrected by the startup seed routine.
+    plant_code = (getattr(plant, "code", "") or "").strip().upper()
+    capacity_mw = 2 if plant_code in {"HS1", "HRN", "HRN1"} else (plant.capacity_mw or 0)
     st.markdown(
         f"""
         <div class="top-title">{display_plant_name(plant)} <span style="color:#16a66a;">Maintenance Dashboard</span></div>
         <div class="top-subtitle">
-            Capacity {plant.capacity_mw:g} MW &nbsp; • &nbsp;
+            Capacity {capacity_mw:g} MW &nbsp; • &nbsp;
             {plant.inverter_count} Inverters &nbsp; • &nbsp;
             {plant.table_count} Tables &nbsp; • &nbsp;
             {plant.zone_count} Zones &nbsp; • &nbsp;
@@ -5077,7 +5086,11 @@ def _render_inspection_category(db, user, plant, category):
                 mime=report_mime,
                 key=f"download_inspection_report_{report_key}_{plant.id}_{task_date}",
             )
-    elif category in ("Daily Inspection", "AC Inspection"):
+    elif category == "Daily Inspection":
+        # The inverter tabs below are the primary navigation; do not nest them
+        # inside an additional single-purpose tab.
+        group_contexts = [(st.container(), groups[0])]
+    elif category == "AC Inspection":
         tabs = st.tabs([title for title, _, _ in groups])
         group_contexts = list(zip(tabs, groups))
     else:
@@ -5113,11 +5126,9 @@ def _render_inspection_category(db, user, plant, category):
                 continue
 
             if category == "Daily Inspection":
-                # One tab per inverter keeps the daily checklist compact.
-                # INV-01 also contains the site-wide weather/CCTV/safety checks;
-                # those checks are not duplicated across every inverter.
+                # Ten compact inverter tabs, with the four site-wide checks
+                # separated into their own tab as shown in the supplied layout.
                 asset_rows = group_assets or ["INV-01"]
-                inverter_tabs = st.tabs(asset_rows) if len(asset_rows) > 1 else [st.container()]
                 inverter_items = [
                     "Inverter Communication",
                     "Inverter Fan",
@@ -5129,8 +5140,11 @@ def _render_inspection_category(db, user, plant, category):
                     "Lightning Arresters ",
                     "Plant Fire Extinguisher",
                 ]
-                for asset_tab, asset in zip(inverter_tabs, asset_rows):
-                    with asset_tab:
+                tab_labels = asset_rows + ["Site & Safety Checks"]
+                daily_tabs = st.tabs(tab_labels)
+
+                for inverter_tab, asset in zip(daily_tabs[:-1], asset_rows):
+                    with inverter_tab:
                         st.markdown(
                             f'<div class="inspection-asset-box">{asset}</div>',
                             unsafe_allow_html=True,
@@ -5148,20 +5162,30 @@ def _render_inspection_category(db, user, plant, category):
                                 db, user, plant, category, task_date, item,
                                 item_index, asset, old_record, values, reason_widgets,
                             )
-                        if asset == "INV-01":
-                            st.markdown("**Site and Safety Checks**")
-                            for item in site_items:
-                                item_index = item_index_map[item]
-                                st.markdown(
-                                    f'<div class="inspection-item-name">{item_index + 1}. '
-                                    f'{_inspection_display_item(item)}</div>',
-                                    unsafe_allow_html=True,
-                                )
-                                _render_inspection_status(
-                                    db, user, plant, category, task_date, item,
-                                    item_index, asset, old_record, values, reason_widgets,
-                                )
-                        st.markdown('<div class="inspection-item-divider"></div>', unsafe_allow_html=True)
+
+                # Site-wide checks remain stored against INV-01 for compatibility
+                # with existing inspection records and approval/report routines.
+                with daily_tabs[-1]:
+                    st.markdown("### Site and Safety Checks")
+                    site_record = old_records.get("INV-01")
+                    site_cols = st.columns(2, gap="large")
+                    for item_index, (col, item) in enumerate(zip(
+                        [site_cols[0], site_cols[1], site_cols[0], site_cols[1]],
+                        site_items,
+                    )):
+                        with col:
+                            st.markdown(
+                                f'<div class="inspection-group-item">'
+                                f'<div class="inspection-item-name">{item_index + 1}. '
+                                f'{_inspection_display_item(item)}</div>',
+                                unsafe_allow_html=True,
+                            )
+                            _render_inspection_status(
+                                db, user, plant, category, task_date, item,
+                                item_index_map[item], "INV-01", site_record,
+                                values, reason_widgets,
+                            )
+                            st.markdown("</div>", unsafe_allow_html=True)
                 continue
 
             # All other inspections are displayed as one continuous checklist.
@@ -5654,7 +5678,7 @@ def activity_page(db, user, plant):
 
     f1, f2, f3 = st.columns(3)
     with f1:
-        start = st.date_input("From", date.today() - timedelta(days=30), key="act_start")
+        start = st.date_input("From", date(2024, 1, 2), key="act_start")
     with f2:
         end = st.date_input("To", date.today(), key="act_end")
     with f3:
