@@ -9930,7 +9930,7 @@ def main():
     # intentionally not added to the navigation menu.
     render_solar_sop_agent(plant)
 
-    db.close()
+    db.close() 
 
 
 if __name__ == "__main__":
