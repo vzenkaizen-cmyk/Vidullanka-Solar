@@ -7,7 +7,7 @@ import base64
 import uuid        
 import hashlib  
 import hmac
-import smtplib  
+import smtplib 
 from datetime import date, datetime, timedelta 
 from email.message import EmailMessage
 
@@ -4368,7 +4368,7 @@ def panel_cleaning_page(db, user, plant):
 
 def weeding_task_page(db, user, plant, category, asset_type, title, icon):
     header(plant)
-    st.markdown(f"## {icon} {title}")
+    st.markdown(f"## {title}")
     st.caption("Record weeding work separately from the regular maintenance activity.")
     task_date = _period_picker(plant, category)
 
@@ -4526,7 +4526,7 @@ def weeding_task_page(db, user, plant, category, asset_type, title, icon):
 
 def grass_cutting_page(db, user, plant):
     header(plant)
-    st.markdown("## 🌿 Grass Cutting")
+    st.markdown("## Grass Cutting")
 
     task_date = _period_picker(plant, "Grass Cutting")
     # Compact map — same size as the Panel Cleaning map.
@@ -5534,8 +5534,6 @@ def loss_repair_page(db, user, plant):
     )
     completed_items = [item for item in all_repairs if item.status == "Completed"]
     open_items = [item for item in all_repairs if item.status != "Completed"]
-    total_database_repairs = db.query(RepairItem).count()
-
     completed_tab, create_tab, open_tab = st.tabs([
         "Completed Items", "Create Repair Item", "Open Repair Items"
     ])
@@ -5657,12 +5655,6 @@ def loss_repair_page(db, user, plant):
                 st.rerun()
 
     with open_tab:
-        if not all_repairs and total_database_repairs:
-            st.warning(
-                "Repair records exist in the connected database, but none are linked "
-                "to this plant. Check the repair_items.plant_id mapping and confirm "
-                "that the deployed DATABASE_URL points to the same Neon branch as the records."
-            )
         repair_filter = st.selectbox(
             "Show repair items",
             ["All", "In Progress", "Open"],
