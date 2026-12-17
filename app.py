@@ -2,7 +2,7 @@
 import os    
 import re      
 import io       
-import json      
+import json     
 import base64   
 import uuid        
 import hashlib  
@@ -2650,11 +2650,15 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                         y0=(1 - bottom) * img_height,
                         y1=(1 - top) * img_height,
                         line=dict(
-                            color="#16a66a" if done else "rgba(255,255,255,0.95)",
+                            color="#16a66a" if done else "#e5484d",
                             width=1.0,
                         ),
-                        # Pending tables stay unfilled; completed tables turn green.
-                        fillcolor=("rgba(22,166,106,0.64)" if done else "rgba(255,255,255,0.02)"),
+                        # Status is record-driven: completed tables are green;
+                        # incomplete/unrecorded tables remain visibly red.
+                        fillcolor=(
+                            "rgba(22,166,106,0.64)" if done
+                            else "rgba(229,72,77,0.58)"
+                        ),
                         layer="above",
                     )
 
@@ -5140,46 +5144,15 @@ def _render_inspection_category(db, user, plant, category):
                     "Lightning Arresters ",
                     "Plant Fire Extinguisher",
                 ]
-                # Keep Site & Safety Checks permanently visible instead of placing
-                # it at the far end of the long, horizontally-scrollable inverter tab bar.
-                # The inverter assets remain native tabs; site-wide records continue
-                # to be stored against INV-01 for compatibility with existing reports.
-                site_view_key = f"daily_site_safety_view_{plant.id}_{task_date}"
-                site_view = st.session_state.get(site_view_key, False)
-                nav_left, nav_right = st.columns([5, 2], gap="small")
-                with nav_left:
-                    st.markdown("**Inverter Checks**" if not site_view else "**Site & Safety Checks**")
-                with nav_right:
-                    if st.button(
-                        "← Inverter Checks" if site_view else "Site & Safety Checks",
-                        key=f"daily_site_safety_toggle_{plant.id}_{task_date}",
-                        type="primary" if site_view else "secondary",
-                        use_container_width=True,
-                    ):
-                        st.session_state[site_view_key] = not site_view
-                        st.rerun()
+                # Exactly two main tabs. The site-wide checks remain stored against
+                # INV-01 for compatibility with existing inspection records/reports.
+                inverter_main_tab, site_safety_main_tab = st.tabs([
+                    "Inverter Checks", "Site & Safety Checks"
+                ])
 
-                if site_view:
-                    st.markdown("### Site and Safety Checks")
-                    site_record = old_records.get("INV-01")
-                    site_cols = st.columns(2, gap="large")
-                    for item_index, (col, item) in enumerate(zip(
-                        [site_cols[0], site_cols[1], site_cols[0], site_cols[1]],
-                        site_items,
-                    )):
-                        with col:
-                            with st.container(border=True):
-                                st.markdown(
-                                    f'<div class="inspection-item-name">{item_index + 1}. '
-                                    f'{_inspection_display_item(item)}</div>',
-                                    unsafe_allow_html=True,
-                                )
-                                _render_inspection_status(
-                                    db, user, plant, category, task_date, item,
-                                    item_index_map[item], "INV-01", site_record,
-                                    values, reason_widgets,
-                                )
-                else:
+                with inverter_main_tab:
+                    # Each configured inverter has its own selectable tab.
+                    # The configured asset list is retained (no hardcoded asset count).
                     daily_tabs = st.tabs(asset_rows)
                     for inverter_tab, asset in zip(daily_tabs, asset_rows):
                         with inverter_tab:
@@ -5202,6 +5175,27 @@ def _render_inspection_category(db, user, plant, category):
                                             db, user, plant, category, task_date, item,
                                             item_index, asset, old_record, values, reason_widgets,
                                         )
+
+                with site_safety_main_tab:
+                    st.markdown("### Site & Safety Checks")
+                    site_record = old_records.get("INV-01")
+                    site_cols = st.columns(2, gap="large")
+                    for item_index, (col, item) in enumerate(zip(
+                        [site_cols[0], site_cols[1], site_cols[0], site_cols[1]],
+                        site_items,
+                    )):
+                        with col:
+                            with st.container(border=True):
+                                st.markdown(
+                                    f'<div class="inspection-item-name">{item_index + 1}. '
+                                    f'{_inspection_display_item(item)}</div>',
+                                    unsafe_allow_html=True,
+                                )
+                                _render_inspection_status(
+                                    db, user, plant, category, task_date, item,
+                                    item_index_map[item], "INV-01", site_record,
+                                    values, reason_widgets,
+                                )
                 continue
 
             # All other inspections are displayed as one continuous checklist.
@@ -5412,27 +5406,19 @@ def inspection_page(db, user, plant):
     if selected not in categories:
         selected = categories[0]
 
-    tab_labels = {
-        "Daily Inspection": "Inverter & Safety Checks",
-        "Inverter Inspection": "Inverter Inspection",
-        "Panel Inspection": "Panel Inspection",
-        "DC Cable Inspection": "DC Cable Inspection",
-        "MDB Inspection": "MDB Inspection",
-        "Switch Yard Inspection": "Switch Yard Inspection",
-        "AC Inspection": "AC Inspection",
-    }
-    with st.container(key="inspection_tabs"):
-        tab_cols = st.columns(len(categories), gap="small")
-        for col, category in zip(tab_cols, categories):
-            with col:
-                if st.button(
-                    tab_labels[category],
-                    key=f"inspection_tab_{category}",
-                    use_container_width=True,
-                    type="primary" if category == selected else "secondary",
-                ):
-                    st.session_state.inspection_category = category
-                    st.rerun()
+    # Keep the requested two-tab layout focused on Daily Inspection while
+    # retaining access to every other existing inspection workflow via a
+    # compact selector instead of adding more top-level tabs.
+    selected = st.selectbox(
+        "Inspection type",
+        categories,
+        index=categories.index(selected),
+        format_func=lambda category: (
+            "Inverter Checks" if category == "Daily Inspection" else category
+        ),
+        key="inspection_category_selector",
+    )
+    st.session_state.inspection_category = selected
 
     if selected == "Switch Yard Inspection":
         switch_tab, transformer_tab = st.tabs([
