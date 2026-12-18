@@ -3,7 +3,7 @@ import os
 import re      
 import io       
 import json     
-import base64     
+import base64    
 import uuid        
 import hashlib   
 import hmac
@@ -11,7 +11,7 @@ import smtplib
 from datetime import date, datetime, timedelta 
 from email.message import EmailMessage
 
-import pandas as pd 
+import pandas as pd
 import streamlit as st
 
 # PDF report generation
@@ -2718,8 +2718,7 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
         clean_fig.update_xaxes(range=[0, img_width], visible=False, fixedrange=True, constrain="domain")
         clean_fig.update_yaxes(range=[0, img_height], visible=False, fixedrange=True)
         clean_fig.update_layout(
-            height=max(245, int(1000 * img_height / max(1, img_width))) if embedded else 560,
-            margin=dict(l=0, r=0, t=0, b=0),
+            height=245 if embedded else 560, margin=dict(l=0, r=0, t=0, b=0),
             paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
             showlegend=False, hovermode=False,
         )
@@ -2827,19 +2826,23 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
             (.390, .720, .470, .930, "y"),       # 12 rows
         ]
     elif plant_code == "MTR":
-        # MTR footprints follow the solar panel banks in the satellite image.
+        # MTR panel-cleaning footprints follow the hand-drawn plan and the
+        # actual satellite arrays. The three short 5-row groups and three
+        # single-row strips stay over the lower-left panel strips. The four
+        # tall groups are moved down and left so they cover the long central /
+        # right-hand solar arrays rather than the upper panel rows.
         block_specs = [
-            (.090, .150, .205, .235, "y"),  # 5 rows: first short bank
-            (.225, .150, .345, .235, "y"),  # 5 rows: second short bank
-            (.365, .150, .485, .235, "y"),  # 5 rows: third short bank
-            (.105, .345, .245, .385, "y"),  # 1 row: short strip
-            (.275, .345, .420, .385, "y"),  # 1 row: short strip
-            (.185, .400, .335, .440, "y"),  # 1 row: lower short strip
-            (.455, .135, .525, .850, "y"),  # 15 rows: long array
-            (.535, .130, .615, .890, "y"),  # 20 rows: long array
-            (.625, .105, .705, .985, "y"),  # 23 rows: long array
-            (.715, .125, .805, .890, "y"),  # 21 rows: long array
-            (.830, .150, .930, .340, "y"),  # 5 rows: final short bank
+            (.090, .555, .205, .625, "y"),  # 5 rows: first short bank
+            (.225, .555, .345, .625, "y"),  # 5 rows: second short bank
+            (.365, .555, .485, .625, "y"),  # 5 rows: third short bank
+            (.105, .645, .245, .675, "y"),  # 1 row: short strip
+            (.275, .645, .420, .675, "y"),  # 1 row: short strip
+            (.185, .690, .335, .720, "y"),  # 1 row: lower short strip
+            (.455, .395, .525, .825, "y"),  # 15 rows: long array
+            (.535, .345, .615, .900, "y"),  # 20 rows: long array
+            (.625, .330, .705, .965, "y"),  # 23 rows: long array
+            (.715, .355, .805, .910, "y"),  # 21 rows: long array
+            (.830, .555, .885, .625, "y"),  # 5 rows: final short bank
         ]
     elif plant_code == "DPV":
         # DPV is rendered in the clean-satellite branch above, without a table grid.
@@ -3133,9 +3136,8 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
     fig.update_xaxes(range=[0, img_width], visible=False, fixedrange=True, constrain="domain")
     fig.update_yaxes(range=[0, img_height], visible=False, fixedrange=True)
     fig.update_layout(
-        # Preserve the satellite aspect ratio so the image and overlays stay aligned.
-        height=max(245, int(1000 * img_height / max(1, img_width))) if embedded else 560,
-        margin=dict(l=0, r=0, t=0, b=0),
+        # Fixed compact height keeps Panel Cleaning and Grass Cutting maps identical in size.
+        height=245 if embedded else 560, margin=dict(l=0, r=0, t=0, b=0),
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
         showlegend=False, hovermode="closest",
     )
@@ -5128,7 +5130,8 @@ def _render_inspection_category(db, user, plant, category):
                 continue
 
             if category == "Daily Inspection":
-                # Show every configured inverter together in compact cards.
+                # Ten compact inverter tabs, with the four site-wide checks
+                # separated into their own tab as shown in the supplied layout.
                 asset_rows = group_assets or ["INV-01"]
                 inverter_items = [
                     "Inverter Communication",
@@ -5148,21 +5151,21 @@ def _render_inspection_category(db, user, plant, category):
                 ])
 
                 with inverter_main_tab:
-                    # Keep every configured inverter visible on this site page.
-                    card_columns = 5
-                    for row_start in range(0, len(asset_rows), card_columns):
-                        row_assets = asset_rows[row_start:row_start + card_columns]
-                        inverter_columns = st.columns(card_columns, gap="small")
-                        for column, asset in zip(inverter_columns, row_assets):
-                            with column:
-                                with st.container(border=True):
-                                    st.markdown(
-                                        f'<div class="inspection-asset-box">{asset}</div>',
-                                        unsafe_allow_html=True,
-                                    )
-                                    old_record = old_records.get(asset)
-                                    for item in inverter_items:
-                                        item_index = item_index_map[item]
+                    # Each configured inverter has its own selectable tab.
+                    # The configured asset list is retained (no hardcoded asset count).
+                    daily_tabs = st.tabs(asset_rows)
+                    for inverter_tab, asset in zip(daily_tabs, asset_rows):
+                        with inverter_tab:
+                            with st.container(border=True):
+                                st.markdown(
+                                    f'<div class="inspection-asset-box">{asset}</div>',
+                                    unsafe_allow_html=True,
+                                )
+                                old_record = old_records.get(asset)
+                                st.markdown("**Inverter Checks**")
+                                for item in inverter_items:
+                                    item_index = item_index_map[item]
+                                    with st.container(border=True):
                                         st.markdown(
                                             f'<div class="inspection-item-name">{item_index + 1}. '
                                             f'{_inspection_display_item(item)}</div>',
@@ -9950,3 +9953,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
