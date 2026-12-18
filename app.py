@@ -11,7 +11,7 @@ import smtplib
 from datetime import date, datetime, timedelta 
 from email.message import EmailMessage
 
-import pandas as pd
+import pandas as pd 
 import streamlit as st
 
 # PDF report generation
