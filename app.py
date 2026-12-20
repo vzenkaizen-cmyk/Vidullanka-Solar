@@ -2581,10 +2581,8 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                 # Every table receives its own red/green status overlay and hover label.
                 panel_records = merged_map_records(panel_category, "Weeding Panel Cleaning", "Table")
                 table_assets = asset_list(plant, "Table")
-                # DPV: 17 visible panel banks, allocated to exactly 366
-                # registered solar tables. The former overlay began too far
-                # to the right; shift each bank left while retaining its width
-                # and keeping every rectangle within the image canvas.
+                # DPV: 17 panel blocks follow the visible upper, middle,
+                # and stepped lower solar-array footprints on the zone image.
                 dpv_array_regions = [
                     # Upper row: 2 left zones, split centre banks, and the short top-right bank.
                     (.115, .210, .230, .380), (.230, .205, .350, .380),
