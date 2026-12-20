@@ -2820,7 +2820,7 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
             (.565, .355, .620, .545, "y"),       # 7 rows
             (.620, .355, .675, .545, "y"),       # 5 rows
             (.675, .355, .720, .545, "y"),       # 5 rows
-            (.720, .545, .980, .600, "y"),       # 5 rows: lower middle-right strip
+            (.850, .355, .980, .545, "y"),       # 5 rows: middle-right bank
             (.100, .600, .190, .980, "y"),       # 9 rows: lower-left bank
             (.190, .600, .285, .980, "y"),       # 11 rows: lower bank
             (.285, .600, .380, .980, "y"),       # 12 rows: lower-right bank
