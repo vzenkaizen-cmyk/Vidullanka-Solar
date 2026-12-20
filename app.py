@@ -2803,7 +2803,7 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
         # Counts are read directly from the supplied sketch. The first bank is
         # a true 11-row x 5-column grid (55 cells), not 55 full-width stripes.
         block_specs = [
-            (.120, .150, .485, .335, "grid55"),  # 11 rows x 5 columns, inside west boundary
+            (.014, .025, .535, .342, "grid55"),  # 11 rows x 5 columns across the upper-left panel bank
             (.500, .170, .585, .300, "y"),       # 9 rows
             (.610, .200, .700, .380, "y"),       # 11 rows
             (.715, .200, .785, .285, "y"),       # 5 rows
@@ -3057,15 +3057,15 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
         top_left, top_right, bottom_left, bottom_right, direction = block
         # MDP's first bank is 11 rows by 5 columns, exactly as drawn in the sketch.
         if plant_code == "MDP" and block_idx == 0 and direction == "grid55":
-            inset = 0.045
+            x_inset, y_inset = 0.045, 0.12
             for row_idx in range(11):
                 for col_idx in range(5):
                     if asset_index >= len(assets):
                         break
                     asset = assets[asset_index]
                     asset_index += 1
-                    fx0, fx1 = col_idx / 5 + inset / 5, (col_idx + 1) / 5 - inset / 5
-                    fy0, fy1 = row_idx / 11 + inset / 11, (row_idx + 1) / 11 - inset / 11
+                    fx0, fx1 = col_idx / 5 + x_inset / 5, (col_idx + 1) / 5 - x_inset / 5
+                    fy0, fy1 = row_idx / 11 + y_inset / 11, (row_idx + 1) / 11 - y_inset / 11
                     def interp(a, b, f):
                         return (a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f)
                     tl = interp(interp(top_left, top_right, fx0), interp(bottom_left, bottom_right, fx0), fy0)
@@ -3078,7 +3078,7 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                     hover_text = f"{asset}<br>Panel cleaning: {'Completed' if is_done else 'Pending'}"
                     fig.add_trace(go.Scatter(x=[x for x, y in polygon], y=[img_height-y for x, y in polygon],
                         mode="lines", fill="toself", fillcolor=fill_color,
-                        line=dict(color="#ff4e59" if map_mode in ("both", "panel") else "#062337", width=1),
+                        line=dict(color="#062337", width=1),
                         hoverinfo="text", text=[hover_text] * len(polygon), showlegend=False))
             continue
         # A small gap between strips keeps the satellite roads and row gaps visible.
@@ -9953,5 +9953,6 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
 
