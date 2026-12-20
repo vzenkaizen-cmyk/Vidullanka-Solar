@@ -2826,23 +2826,28 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
             (.285, .600, .380, .980, "y"),       # 12 rows: lower-right bank
         ]
     elif plant_code == "MTR":
-        # MTR panel-cleaning footprints follow the hand-drawn plan and the
-        # actual satellite arrays. The three short 5-row groups and three
-        # single-row strips stay over the lower-left panel strips. The four
-        # tall groups are moved down and left so they cover the long central /
-        # right-hand solar arrays rather than the upper panel rows.
+        # MTR panel rows cover the eight upper banks, short west-side groups,
+        # and the five tall banks through the centre and east side.
         block_specs = [
-            (.090, .555, .205, .625, "y"),  # 5 rows: first short bank
-            (.225, .555, .345, .625, "y"),  # 5 rows: second short bank
-            (.365, .555, .485, .625, "y"),  # 5 rows: third short bank
-            (.105, .645, .245, .675, "y"),  # 1 row: short strip
-            (.275, .645, .420, .675, "y"),  # 1 row: short strip
-            (.185, .690, .335, .720, "y"),  # 1 row: lower short strip
-            (.455, .395, .525, .825, "y"),  # 15 rows: long array
-            (.535, .345, .615, .900, "y"),  # 20 rows: long array
-            (.625, .330, .705, .965, "y"),  # 23 rows: long array
-            (.715, .355, .805, .910, "y"),  # 21 rows: long array
-            (.830, .555, .885, .625, "y"),  # 5 rows: final short bank
+            (.090, .135, .200, .335, "y"),  # 5 rows: upper-west bank
+            (.200, .135, .310, .335, "y"),  # 5 rows
+            (.310, .135, .420, .335, "y"),  # 5 rows
+            (.420, .135, .530, .335, "y"),  # 5 rows
+            (.530, .135, .640, .335, "y"),  # 5 rows
+            (.640, .135, .750, .335, "y"),  # 5 rows
+            (.750, .135, .865, .335, "y"),  # 5 rows
+            (.865, .135, .985, .335, "y"),  # 5 rows: upper-east bank
+            (.165, .325, .255, .385, "y"),  # 1 row: short west strip
+            (.255, .325, .345, .385, "y"),  # 1 row
+            (.345, .325, .425, .385, "y"),  # 1 row
+            (.285, .455, .400, .565, "y"),  # 5 rows: lower-west group
+            (.315, .580, .425, .700, "y"),  # 5 rows
+            (.330, .705, .435, .835, "y"),  # 5 rows
+            (.440, .445, .530, .725, "y"),  # 6 rows: central-west bank
+            (.530, .345, .630, .885, "y"),  # 10 rows
+            (.630, .335, .730, .975, "y"),  # 12 rows
+            (.730, .350, .835, .955, "y"),  # 12 rows
+            (.835, .350, .950, .920, "y"),  # 12 rows: east bank
         ]
     elif plant_code == "DPV":
         # DPV is rendered in the clean-satellite branch above, without a table grid.
@@ -2911,10 +2916,9 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
         elif plant_code == "MDP" and len(block_specs) == 21 and len(assets) == 220:
             # Exact MDP sketch counts: 11x5 main grid, then the remaining banks.
             counts = [55, 9, 11, 5, 11, 11, 8, 2, 11, 11, 11, 7, 7, 7, 7, 5, 5, 5, 9, 11, 12]
-        elif plant_code == "MTR" and len(block_specs) == 11 and len(assets) == 110:
-            # Allocate all 110 MTR table records across the 11 mapped panel banks.
-            # Bank proportions retain the supplied layout while accounting for every table.
-            counts = [5, 5, 5, 1, 1, 1, 16, 22, 25, 23, 6]
+        elif plant_code == "MTR" and len(block_specs) == 19 and len(assets) == 110:
+            # Preserve all 110 tables across the traced upper, west, and tall banks.
+            counts = [5, 5, 5, 5, 5, 5, 5, 5, 1, 1, 1, 5, 5, 5, 6, 10, 12, 12, 12]
         elif plant_code == "DPV" and len(block_specs) == 10 and len(assets) == 366:
             # Keep all 366 table indicators distributed across the two-row sketch.
             counts = [37, 37, 37, 37, 37, 37, 36, 36, 36, 36]
@@ -3081,9 +3085,9 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                         line=dict(color="#062337", width=1),
                         hoverinfo="text", text=[hover_text] * len(polygon), showlegend=False))
             continue
-        # Keep clear dark separators between adjacent rows on the MDP image.
+        # Keep clear dark separators on the MDP and MTR panel rows.
         # Other plant layouts retain their original tighter spacing.
-        inset = 0.12 if plant_code == "MDP" else 0.045
+        inset = 0.12 if plant_code in {"MDP", "MTR"} else 0.045
         for row_idx in range(count):
             if asset_index >= len(assets):
                 break
