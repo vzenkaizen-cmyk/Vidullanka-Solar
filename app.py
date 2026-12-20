@@ -2586,15 +2586,19 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                 # to the right; shift each bank left while retaining its width
                 # and keeping every rectangle within the image canvas.
                 dpv_array_regions = [
-                    (.265, .165, .382, .415), (.402, .165, .514, .415),
-                    (.534, .165, .646, .415), (.666, .165, .778, .415),
-                    (.800, .165, .912, .415), (.934, .165, .999, .415),
-                    (.263, .445, .390, .685), (.407, .445, .520, .685),
-                    (.537, .445, .650, .685), (.667, .445, .780, .685),
-                    (.800, .445, .912, .685), (.934, .445, .999, .685),
-                    (.250, .705, .390, .945), (.407, .705, .520, .945),
-                    (.537, .705, .650, .945), (.667, .705, .780, .945),
-                    (.800, .705, .912, .885),
+                    # Upper row: 2 left zones, split centre banks, and the short top-right bank.
+                    (.115, .210, .230, .380), (.230, .205, .350, .380),
+                    (.350, .150, .435, .360), (.435, .150, .520, .360),
+                    (.520, .145, .600, .345), (.600, .140, .700, .360),
+                    (.700, .140, .830, .235),
+                    # Middle row: the five coloured panel zones.
+                    (.115, .390, .230, .560), (.230, .380, .350, .560),
+                    (.350, .380, .480, .560), (.480, .380, .570, .560),
+                    (.570, .380, .700, .560),
+                    # Lower row: follow the stepped outer boundary and Zone 15.
+                    (.100, .570, .240, .810), (.240, .570, .380, .810),
+                    (.390, .570, .520, .690), (.300, .700, .460, .830),
+                    (.510, .560, .700, .670),
                 ]
                 # Fit the traced banks to the full visible solar-array width:
                 # the old first bank started at 26.5% of the image, while the
@@ -2639,7 +2643,13 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                         cell_right = left + (column_index + 1) * (right - left) / column_count
                         cell_top = top + row_index * (bottom - top) / row_count
                         cell_bottom = top + (row_index + 1) * (bottom - top) / row_count
-                        table_cells.append((asset, cell_left, cell_top, cell_right, cell_bottom, region_index))
+                        # Small gutters keep each red table distinct and reveal row separators.
+                        gap_x = (right - left) / column_count * 0.07
+                        gap_y = (bottom - top) / row_count * 0.12
+                        table_cells.append((
+                            asset, cell_left + gap_x, cell_top + gap_y,
+                            cell_right - gap_x, cell_bottom - gap_y, region_index
+                        ))
 
                 for asset, left, top, right, bottom, region_index in table_cells:
                     record = panel_records.get(asset)
@@ -2649,10 +2659,7 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                         x0=left * img_width, x1=right * img_width,
                         y0=(1 - bottom) * img_height,
                         y1=(1 - top) * img_height,
-                        line=dict(
-                            color="#16a66a" if done else "#e5484d",
-                            width=1.0,
-                        ),
+                        line=dict(color="#07131f", width=1.25),
                         # Status is record-driven: completed tables are green;
                         # incomplete/unrecorded tables remain visibly red.
                         fillcolor=(
