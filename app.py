@@ -2775,14 +2775,14 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
         # They are rotated with the image below, keeping each table row over
         # the full panel banks while avoiding the access roads.
         block_specs = [
-            (.140, .120, .300, .500, "y"),  # Group 1: west upper bank, 9 rows
-            (.310, .270, .460, .540, "y"),  # Group 2: inner west bank, 6 rows
-            (.470, .200, .630, .540, "y"),  # Group 3: centre bank, 7 rows
-            (.630, .120, .810, .510, "y"),  # Group 4: east upper bank, 8 rows
-            (.160, .500, .330, .960, "y"),  # Group 5: lower west bank, 10 rows
-            (.330, .520, .500, .960, "y"),  # Group 6: lower inner-west bank, 10 rows
-            (.500, .500, .670, .950, "y"),  # Group 7: lower inner-east bank, 10 rows
-            (.670, .490, .840, .920, "y"),  # Group 8: lower east bank, 10 rows
+            (.150, .120, .290, .490, "y"),  # Group 1: west upper bank, 9 rows
+            (.320, .280, .450, .520, "y"),  # Group 2: inner west bank, 6 rows
+            (.480, .200, .620, .520, "y"),  # Group 3: centre bank, 7 rows
+            (.640, .120, .810, .490, "y"),  # Group 4: east upper bank, 8 rows
+            (.170, .510, .320, .950, "y"),  # Group 5: lower west bank, 10 rows
+            (.340, .540, .500, .940, "y"),  # Group 6: lower inner-west bank, 10 rows
+            (.510, .540, .660, .940, "y"),  # Group 7: lower inner-east bank, 10 rows
+            (.680, .510, .840, .910, "y"),  # Group 8: lower east bank, 10 rows
         ]
     elif plant_code == "MDP":
         # MDP panel rows follow the supplied hand-drawn site plan: the large
