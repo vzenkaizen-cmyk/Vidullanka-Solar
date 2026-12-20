@@ -2804,26 +2804,26 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
         # a true 11-row x 5-column grid (55 cells), not 55 full-width stripes.
         block_specs = [
             (.014, .025, .535, .342, "grid55"),  # 11 rows x 5 columns across the upper-left panel bank
-            (.500, .170, .585, .300, "y"),       # 9 rows
-            (.610, .200, .700, .380, "y"),       # 11 rows
-            (.715, .200, .785, .285, "y"),       # 5 rows
-            (.795, .200, .845, .380, "y"),       # 11 rows
-            (.845, .200, .890, .380, "y"),       # 11 rows, inside east boundary
-            (.780, .405, .845, .490, "y"),       # 8 rows, inside east boundary
-            (.100, .510, .180, .565, "y"),       # 2 rows, inside west boundary
-            (.145, .500, .220, .660, "y"),       # 11 rows
-            (.245, .500, .320, .660, "y"),       # 11 rows
-            (.345, .500, .420, .660, "y"),       # 11 rows
-            (.435, .500, .490, .610, "y"),       # 7 rows
-            (.490, .500, .545, .610, "y"),       # 7 rows
-            (.545, .500, .600, .610, "y"),       # 7 rows
-            (.600, .500, .655, .610, "y"),       # 7 rows
-            (.655, .500, .710, .590, "y"),       # 5 rows
-            (.710, .500, .765, .590, "y"),       # 5 rows
-            (.765, .500, .820, .590, "y"),       # 5 rows, within the marked field
-            (.150, .720, .245, .900, "y"),       # 9 rows
-            (.270, .720, .365, .900, "y"),       # 11 rows
-            (.390, .720, .470, .930, "y"),       # 12 rows
+            (.550, .025, .640, .340, "y"),       # 9 rows: upper-centre bank
+            (.675, .025, .775, .340, "y"),       # 11 rows: upper-right bank
+            (.775, .025, .825, .340, "y"),       # 5 rows: narrow upper-right bank
+            (.825, .025, .900, .340, "y"),       # 11 rows: upper-east bank
+            (.900, .025, .980, .340, "y"),       # 11 rows: far upper-east bank
+            (.720, .355, .980, .545, "y"),       # 8 rows: middle-right bank
+            (.020, .355, .100, .545, "y"),       # 2 rows: short middle-west bank
+            (.100, .355, .200, .545, "y"),       # 11 rows: middle-west bank
+            (.200, .355, .300, .545, "y"),       # 11 rows: middle bank
+            (.300, .355, .400, .545, "y"),       # 11 rows: middle bank
+            (.400, .355, .455, .545, "y"),       # 7 rows
+            (.455, .355, .510, .545, "y"),       # 7 rows
+            (.510, .355, .565, .545, "y"),       # 7 rows
+            (.565, .355, .620, .545, "y"),       # 7 rows
+            (.620, .355, .675, .545, "y"),       # 5 rows
+            (.675, .355, .720, .545, "y"),       # 5 rows
+            (.720, .545, .980, .600, "y"),       # 5 rows: lower middle-right strip
+            (.100, .600, .190, .980, "y"),       # 9 rows: lower-left bank
+            (.190, .600, .285, .980, "y"),       # 11 rows: lower bank
+            (.285, .600, .380, .980, "y"),       # 12 rows: lower-right bank
         ]
     elif plant_code == "MTR":
         # MTR panel-cleaning footprints follow the hand-drawn plan and the
@@ -3081,8 +3081,9 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                         line=dict(color="#062337", width=1),
                         hoverinfo="text", text=[hover_text] * len(polygon), showlegend=False))
             continue
-        # A small gap between strips keeps the satellite roads and row gaps visible.
-        inset = 0.045
+        # Keep clear dark separators between adjacent rows on the MDP image.
+        # Other plant layouts retain their original tighter spacing.
+        inset = 0.12 if plant_code == "MDP" else 0.045
         for row_idx in range(count):
             if asset_index >= len(assets):
                 break
