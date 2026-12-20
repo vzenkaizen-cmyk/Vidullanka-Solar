@@ -2771,19 +2771,18 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
             (.014, .201, .258, .889, "y"),  # Group 4: left array, including lower rows
         ]
     elif plant_code in {"HS2", "HRN2"}:
-        # HRN 2 panel-cleaning layout: eight separate panel groups matching
-        # the supplied sketch. Groups 1-4 have 9, 6, 7 and 8 rows; groups
-        # 5-8 have 10 rows each. These are panel-cleaning overlays only.
-        # Keep the red row overlays inside the panel-array footprints.
+        # HRN 2 bank footprints are traced on the original satellite image.
+        # They are rotated with the image below, keeping each table row over
+        # the full panel banks while avoiding the access roads.
         block_specs = [
-            (.075, .18, .245, .49, "y"),  # Group 1: 9 rows
-            (.275, .30, .405, .49, "y"),  # Group 2: 6 rows
-            (.435, .28, .575, .49, "y"),  # Group 3: 7 rows
-            (.615, .22, .785, .49, "y"),  # Group 4: 8 rows
-            (.075, .53, .245, .91, "y"),  # Group 5: 10 rows
-            (.275, .53, .405, .91, "y"),  # Group 6: 10 rows
-            (.435, .53, .575, .91, "y"),  # Group 7: 10 rows
-            (.615, .53, .785, .91, "y"),  # Group 8: 10 rows
+            (.140, .120, .300, .500, "y"),  # Group 1: west upper bank, 9 rows
+            (.310, .270, .460, .540, "y"),  # Group 2: inner west bank, 6 rows
+            (.470, .200, .630, .540, "y"),  # Group 3: centre bank, 7 rows
+            (.630, .120, .810, .510, "y"),  # Group 4: east upper bank, 8 rows
+            (.160, .500, .330, .960, "y"),  # Group 5: lower west bank, 10 rows
+            (.330, .520, .500, .960, "y"),  # Group 6: lower inner-west bank, 10 rows
+            (.500, .500, .670, .950, "y"),  # Group 7: lower inner-east bank, 10 rows
+            (.670, .490, .840, .920, "y"),  # Group 8: lower east bank, 10 rows
         ]
     elif plant_code == "MDP":
         # MDP panel rows follow the supplied hand-drawn site plan: the large
@@ -3076,7 +3075,7 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
             continue
         # Keep clear dark separators on the MDP and MTR panel rows.
         # Other plant layouts retain their original tighter spacing.
-        inset = 0.12 if plant_code in {"MDP", "MTR"} else 0.045
+        inset = 0.12 if plant_code in {"HS2", "HRN2", "MDP", "MTR"} else 0.045
         for row_idx in range(count):
             if asset_index >= len(assets):
                 break
