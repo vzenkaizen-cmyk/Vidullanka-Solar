@@ -2600,22 +2600,6 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                     (.390, .570, .520, .690), (.300, .700, .460, .830),
                     (.510, .560, .700, .670),
                 ]
-                # Fit the traced banks to the full visible solar-array width:
-                # the old first bank started at 26.5% of the image, while the
-                # physical left edge of the panel field is about 11%. Stretch
-                # the complete layout leftward across the panel field.
-                source_left, source_right = 0.250, 0.999
-                target_left, target_right = 0.105, 0.990
-                x_scale = (target_right - target_left) / (source_right - source_left)
-                dpv_array_regions = [
-                    (
-                        target_left + (left - source_left) * x_scale,
-                        top,
-                        target_left + (right - source_left) * x_scale,
-                        bottom,
-                    )
-                    for left, top, right, bottom in dpv_array_regions
-                ]
                 # Distribute all 366 registered tables across the 17 visible panel banks.
                 trace_counts = [21, 21, 21, 21, 21, 21, 39, 21, 21, 21, 21, 21, 20, 20, 20, 20, 16]
                 if len(table_assets) != 366 or len(dpv_array_regions) != len(trace_counts) or sum(trace_counts) != 366:
