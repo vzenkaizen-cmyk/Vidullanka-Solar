@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta
 from email.message import EmailMessage
 
 import pandas as pd
-import streamlit as st
+import streamlit as st 
 
 # PDF report generation
 from reportlab.lib import colors
