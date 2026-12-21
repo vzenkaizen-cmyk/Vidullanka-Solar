@@ -2,7 +2,7 @@
 import os    
 import re      
 import io       
-import json       
+import json      
 import base64    
 import uuid        
 import hashlib    
@@ -2598,44 +2598,57 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                     (.390, .570, .520, .690), (.300, .700, .460, .830),
                     (.510, .560, .700, .670),
                 ]
-                # Distribute all 366 registered tables across the 17 visible panel banks.
-                trace_counts = [21, 21, 21, 21, 21, 21, 39, 21, 21, 21, 21, 21, 20, 20, 20, 20, 16]
-                if len(table_assets) != 366 or len(dpv_array_regions) != len(trace_counts) or sum(trace_counts) != 366:
+                # DPV table arrangement: 366 registered tables, with 56 PV
+                # modules per table (as specified in the plant table arrangement).
+                # Each bank below uses the row/column pattern shown in the
+                # supplied Panel Cleaning layout screenshot. The grid is explicit
+                # so the table rectangles cannot be re-estimated into a different
+                # arrangement when the image aspect ratio changes.
+                dpv_grid_specs = [
+                    (7, 3),   # Bank 1
+                    (7, 3),   # Bank 2
+                    (7, 3),   # Bank 3
+                    (7, 3),   # Bank 4
+                    (7, 3),   # Bank 5
+                    (7, 3),   # Bank 6
+                    (3, 13),  # Wide upper-right bank
+                    (7, 3),   # Bank 8
+                    (7, 3),   # Bank 9
+                    (7, 3),   # Bank 10
+                    (7, 3),   # Bank 11
+                    (7, 3),   # Bank 12
+                    (5, 4),   # Bank 13
+                    (5, 4),   # Bank 14
+                    (5, 4),   # Bank 15
+                    (5, 4),   # Bank 16
+                    (4, 4),   # Bank 17
+                ]
+                trace_counts = [rows * columns for rows, columns in dpv_grid_specs]
+                if (
+                    len(table_assets) != 366
+                    or len(dpv_array_regions) != len(dpv_grid_specs)
+                    or sum(trace_counts) != 366
+                ):
                     raise ValueError(
-                        f"DPV layout requires exactly 366 registered tables; "
-                        f"found {len(table_assets)}"
+                        f"DPV layout requires exactly 366 registered tables "
+                        f"across {len(dpv_array_regions)} mapped banks; "
+                        f"found {len(table_assets)} tables"
                     )
+
                 table_cells = []
                 table_cursor = 0
                 for region_index, (left, top, right, bottom) in enumerate(dpv_array_regions):
-                    bank_assets = table_assets[table_cursor:table_cursor + trace_counts[region_index]]
-                    table_cursor += trace_counts[region_index]
-                    region_aspect = (
-                        (right - left) * img_width
-                        / max((bottom - top) * img_height, 1)
-                    )
-                    # Use the exact row/column arrangement visible in the
-                    # supplied DPV zone reference. Do not estimate a near-square
-                    # grid from the region aspect ratio: that changes the physical
-                    # panel-table rows and columns on the satellite image.
-                    #
-                    # Each pair is (rows, columns), in the same order as
-                    # dpv_array_regions / trace_counts:
-                    #   upper banks: 7 x 3, except the wide Zone 5 bank: 3 x 13
-                    #   middle banks: 7 x 3
-                    #   lower banks: 5 x 4, with the final bank 4 x 4
-                    dpv_grid_specs = [
-                        (7, 3), (7, 3), (7, 3), (7, 3), (7, 3), (7, 3),
-                        (3, 13),
-                        (7, 3), (7, 3), (7, 3), (7, 3), (7, 3),
-                        (5, 4), (5, 4), (5, 4), (5, 4), (4, 4),
-                    ]
                     row_count, column_count = dpv_grid_specs[region_index]
-                    if row_count * column_count != len(bank_assets):
+                    bank_count = trace_counts[region_index]
+                    bank_assets = table_assets[table_cursor:table_cursor + bank_count]
+                    table_cursor += bank_count
+
+                    if len(bank_assets) != row_count * column_count:
                         raise ValueError(
-                            f"DPV bank {region_index + 1} grid mismatch: "
+                            f"DPV bank {region_index + 1} requires "
                             f"{row_count} rows x {column_count} columns "
-                            f"does not match {len(bank_assets)} registered tables"
+                            f"({row_count * column_count} tables), "
+                            f"but received {len(bank_assets)}"
                         )
                     for cell_index, asset in enumerate(bank_assets):
                         row_index, column_index = divmod(cell_index, column_count)
