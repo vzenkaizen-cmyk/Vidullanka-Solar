@@ -666,10 +666,6 @@ def seed_database():
             # DPV's supplied zone reference contains 15 distinct maintenance zones.
             dpv_plant.zone_count = 15
             dpv_plant.table_count = PLANT_TABLE_COUNTS["DPV"]
-        mdp_plant = db.query(Plant).filter(Plant.code == "MDP").first()
-        if mdp_plant:
-            # MDP's verified AC capacity is 2 MW.
-            mdp_plant.capacity_mw = 2
         db.commit()
 
         # HRN has been renamed to HS1 in the application. If an older Neon database
@@ -1770,7 +1766,7 @@ def header(plant):
     # HRN 1 is a 2 MW site; display the verified capacity even while an older
     # database row is being corrected by the startup seed routine.
     plant_code = (getattr(plant, "code", "") or "").strip().upper()
-    capacity_mw = 2 if plant_code in {"HS1", "HRN", "HRN1", "MDP"} else (plant.capacity_mw or 0)
+    capacity_mw = 2 if plant_code in {"HS1", "HRN", "HRN1"} else (plant.capacity_mw or 0)
     st.markdown(
         f"""
         <div class="top-title">{display_plant_name(plant)} <span style="color:#16a66a;">Maintenance Dashboard</span></div>
@@ -3068,93 +3064,80 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
     # On the Grass Cutting map, omit table polygons entirely: even transparent
     # fills retain dark outline strokes and made black borders appear over zones.
     asset_index = 0
-
-    # MDP trace order: assign table IDs spatially from left to right on each
-    # visible horizontal row, then continue from the upper row to the lower row.
-    # This keeps the T-01...T-220 sequence aligned with the displayed site layout
-    # instead of numbering one complete bank before moving to the next bank.
-    if plant_code == "MDP" and map_mode != "grass":
-        mdp_cells = []
-        for block_idx, (block, count) in enumerate(zip(blocks, counts)):
-            if count <= 0:
-                continue
-            top_left, top_right, bottom_left, bottom_right, direction = block
-
-            if block_idx == 0 and direction == "grid55":
-                row_count, column_count = 11, 5
-                x_inset, y_inset = 0.045, 0.12
-                for row_idx in range(row_count):
-                    for col_idx in range(column_count):
-                        fx0 = col_idx / column_count + x_inset / column_count
-                        fx1 = (col_idx + 1) / column_count - x_inset / column_count
-                        fy0 = row_idx / row_count + y_inset / row_count
-                        fy1 = (row_idx + 1) / row_count - y_inset / row_count
-
-                        def mdp_interp(a, b, fraction):
-                            return (
-                                a[0] + (b[0] - a[0]) * fraction,
-                                a[1] + (b[1] - a[1]) * fraction,
-                            )
-
-                        tl = mdp_interp(
-                            mdp_interp(top_left, top_right, fx0),
-                            mdp_interp(bottom_left, bottom_right, fx0), fy0
-                        )
-                        tr = mdp_interp(
-                            mdp_interp(top_left, top_right, fx1),
-                            mdp_interp(bottom_left, bottom_right, fx1), fy0
-                        )
-                        br = mdp_interp(
-                            mdp_interp(top_left, top_right, fx1),
-                            mdp_interp(bottom_left, bottom_right, fx1), fy1
-                        )
-                        bl = mdp_interp(
-                            mdp_interp(top_left, top_right, fx0),
-                            mdp_interp(bottom_left, bottom_right, fx0), fy1
-                        )
-                        polygon = [tl, tr, br, bl, tl]
-                        centre_x = sum(point[0] for point in polygon[:-1]) / 4
-                        centre_y = sum(point[1] for point in polygon[:-1]) / 4
-                        mdp_cells.append((centre_y, centre_x, polygon))
-            else:
-                for row_idx in range(count):
-                    f0 = row_idx / count + 0.12 / count
-                    f1 = (row_idx + 1) / count - 0.12 / count
-
-                    def mdp_interp(a, b, fraction):
-                        return (
-                            a[0] + (b[0] - a[0]) * fraction,
-                            a[1] + (b[1] - a[1]) * fraction,
-                        )
-
-                    if direction == "x":
-                        tl = mdp_interp(top_left, top_right, f0)
-                        tr = mdp_interp(top_left, top_right, f1)
-                        br = mdp_interp(bottom_left, bottom_right, f1)
-                        bl = mdp_interp(bottom_left, bottom_right, f0)
-                    else:
-                        tl = mdp_interp(top_left, bottom_left, f0)
-                        tr = mdp_interp(top_right, bottom_right, f0)
-                        br = mdp_interp(top_right, bottom_right, f1)
-                        bl = mdp_interp(top_left, bottom_left, f1)
-
+    for block_idx, (block, count) in enumerate(zip(blocks, counts)):
+        if map_mode == "grass":
+            break
+        if count <= 0:
+            continue
+        top_left, top_right, bottom_left, bottom_right, direction = block
+        # MDP's first bank is 11 rows by 5 columns, exactly as drawn in the sketch.
+        if plant_code == "MDP" and block_idx == 0 and direction == "grid55":
+            x_inset, y_inset = 0.045, 0.12
+            for row_idx in range(11):
+                for col_idx in range(5):
+                    if asset_index >= len(assets):
+                        break
+                    asset = assets[asset_index]
+                    asset_index += 1
+                    fx0, fx1 = col_idx / 5 + x_inset / 5, (col_idx + 1) / 5 - x_inset / 5
+                    fy0, fy1 = row_idx / 11 + y_inset / 11, (row_idx + 1) / 11 - y_inset / 11
+                    def interp(a, b, f):
+                        return (a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f)
+                    tl = interp(interp(top_left, top_right, fx0), interp(bottom_left, bottom_right, fx0), fy0)
+                    tr = interp(interp(top_left, top_right, fx1), interp(bottom_left, bottom_right, fx1), fy0)
+                    br = interp(interp(top_left, top_right, fx1), interp(bottom_left, bottom_right, fx1), fy1)
+                    bl = interp(interp(top_left, top_right, fx0), interp(bottom_left, bottom_right, fx0), fy1)
                     polygon = [tl, tr, br, bl, tl]
-                    centre_x = sum(point[0] for point in polygon[:-1]) / 4
-                    centre_y = sum(point[1] for point in polygon[:-1]) / 4
-                    mdp_cells.append((centre_y, centre_x, polygon))
+                    is_done = asset in completed
+                    fill_color = "#ff4e59" if map_mode in ("both", "panel") else "rgba(0,0,0,0)"
+                    hover_text = f"{asset}<br>Panel cleaning: {'Completed' if is_done else 'Pending'}"
+                    fig.add_trace(go.Scatter(x=[x for x, y in polygon], y=[img_height-y for x, y in polygon],
+                        mode="lines", fill="toself", fillcolor=fill_color,
+                        line=dict(color="#062337", width=1),
+                        hoverinfo="text", text=[hover_text] * len(polygon), showlegend=False))
+            continue
+        # Keep clear dark separators on the MDP and MTR panel rows.
+        # Other plant layouts retain their original tighter spacing.
+        inset = 0.12 if plant_code in {"HS2", "HRN2", "MDP", "MTR"} else 0.045
+        for row_idx in range(count):
+            if asset_index >= len(assets):
+                break
+            asset = assets[asset_index]
+            asset_index += 1
+            f0 = row_idx / count + inset / count
+            f1 = (row_idx + 1) / count - inset / count
 
-        # Sort by image row, then from the left edge to the right edge.
-        mdp_cells.sort(key=lambda cell: (round(cell[0], 1), cell[1]))
-        if len(mdp_cells) != len(assets):
-            raise ValueError(
-                f"MDP trace layout generated {len(mdp_cells)} cells for "
-                f"{len(assets)} registered tables"
-            )
+            def interp(a, b, f):
+                return (a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f)
 
-        for asset, (_centre_y, _centre_x, polygon) in zip(assets, mdp_cells):
+            if direction == "x":
+                # Vertical table strips: divide the footprint from left to right.
+                tl = interp(top_left, top_right, f0)
+                tr = interp(top_left, top_right, f1)
+                br = interp(bottom_left, bottom_right, f1)
+                bl = interp(bottom_left, bottom_right, f0)
+            else:
+                # Horizontal table strips: divide the footprint from top to bottom.
+                tl = interp(top_left, bottom_left, f0)
+                tr = interp(top_right, bottom_right, f0)
+                br = interp(top_right, bottom_right, f1)
+                bl = interp(top_left, bottom_left, f1)
+            polygon = [tl, tr, br, bl, tl]
             is_done = asset in completed
-            fill_color = "#16c982" if is_done else "#ff4e59"
-            hover_text = f"{asset}<br>Panel cleaning: {'Completed' if is_done else 'Pending'}"
+            if map_mode in ("both", "panel"):
+                # Every plant table reflects its saved maintenance status.
+                fill_color = "#16c982" if is_done else "#ff4e59"
+                hover_text = f"{asset}<br>Panel cleaning: {'Completed' if is_done else 'Pending'}"
+                if map_mode == "both" and zone_assets:
+                    zone_idx = min(zone_count - 1, int(asset_index * zone_count / max(1, len(assets))))
+                    zone_name = zone_assets[zone_idx]
+                    grass_done = zone_name in completed_grass
+                    hover_text += f"<br>{zone_name} grass cutting: {'Completed' if grass_done else 'Pending'}"
+            else:
+                # Grass Cutting page: panel rows are only a neutral map reference;
+                # no panel-cleaning status is coloured or shown.
+                fill_color = "rgba(0,0,0,0)"
+                hover_text = f"{zone_name}<br>Grass cutting: {'Completed' if grass_done else 'Pending'}"
             fig.add_trace(go.Scatter(
                 x=[x * scale_x for x, y in polygon],
                 y=[img_height - y * scale_y for x, y in polygon],
@@ -3165,92 +3148,6 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                 text=[hover_text] * len(polygon),
                 showlegend=False,
             ))
-
-        else:
-            for block_idx, (block, count) in enumerate(zip(blocks, counts)):
-                if map_mode == "grass":
-                    break
-                if count <= 0:
-                    continue
-                top_left, top_right, bottom_left, bottom_right, direction = block
-                # MDP's first bank is 11 rows by 5 columns, exactly as drawn in the sketch.
-                if plant_code == "MDP" and block_idx == 0 and direction == "grid55":
-                    x_inset, y_inset = 0.045, 0.12
-                    for row_idx in range(11):
-                        for col_idx in range(5):
-                            if asset_index >= len(assets):
-                                break
-                            asset = assets[asset_index]
-                            asset_index += 1
-                            fx0, fx1 = col_idx / 5 + x_inset / 5, (col_idx + 1) / 5 - x_inset / 5
-                            fy0, fy1 = row_idx / 11 + y_inset / 11, (row_idx + 1) / 11 - y_inset / 11
-                            def interp(a, b, f):
-                                return (a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f)
-                            tl = interp(interp(top_left, top_right, fx0), interp(bottom_left, bottom_right, fx0), fy0)
-                            tr = interp(interp(top_left, top_right, fx1), interp(bottom_left, bottom_right, fx1), fy0)
-                            br = interp(interp(top_left, top_right, fx1), interp(bottom_left, bottom_right, fx1), fy1)
-                            bl = interp(interp(top_left, top_right, fx0), interp(bottom_left, bottom_right, fx0), fy1)
-                            polygon = [tl, tr, br, bl, tl]
-                            is_done = asset in completed
-                            fill_color = "#ff4e59" if map_mode in ("both", "panel") else "rgba(0,0,0,0)"
-                            hover_text = f"{asset}<br>Panel cleaning: {'Completed' if is_done else 'Pending'}"
-                            fig.add_trace(go.Scatter(x=[x for x, y in polygon], y=[img_height-y for x, y in polygon],
-                                mode="lines", fill="toself", fillcolor=fill_color,
-                                line=dict(color="#062337", width=1),
-                                hoverinfo="text", text=[hover_text] * len(polygon), showlegend=False))
-                    continue
-                # Keep clear dark separators on the MDP and MTR panel rows.
-                # Other plant layouts retain their original tighter spacing.
-                inset = 0.12 if plant_code in {"HS2", "HRN2", "MDP", "MTR"} else 0.045
-                for row_idx in range(count):
-                    if asset_index >= len(assets):
-                        break
-                    asset = assets[asset_index]
-                    asset_index += 1
-                    f0 = row_idx / count + inset / count
-                    f1 = (row_idx + 1) / count - inset / count
-
-                    def interp(a, b, f):
-                        return (a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f)
-
-                    if direction == "x":
-                        # Vertical table strips: divide the footprint from left to right.
-                        tl = interp(top_left, top_right, f0)
-                        tr = interp(top_left, top_right, f1)
-                        br = interp(bottom_left, bottom_right, f1)
-                        bl = interp(bottom_left, bottom_right, f0)
-                    else:
-                        # Horizontal table strips: divide the footprint from top to bottom.
-                        tl = interp(top_left, bottom_left, f0)
-                        tr = interp(top_right, bottom_right, f0)
-                        br = interp(top_right, bottom_right, f1)
-                        bl = interp(top_left, bottom_left, f1)
-                    polygon = [tl, tr, br, bl, tl]
-                    is_done = asset in completed
-                    if map_mode in ("both", "panel"):
-                        # Every plant table reflects its saved maintenance status.
-                        fill_color = "#16c982" if is_done else "#ff4e59"
-                        hover_text = f"{asset}<br>Panel cleaning: {'Completed' if is_done else 'Pending'}"
-                        if map_mode == "both" and zone_assets:
-                            zone_idx = min(zone_count - 1, int(asset_index * zone_count / max(1, len(assets))))
-                            zone_name = zone_assets[zone_idx]
-                            grass_done = zone_name in completed_grass
-                            hover_text += f"<br>{zone_name} grass cutting: {'Completed' if grass_done else 'Pending'}"
-                    else:
-                        # Grass Cutting page: panel rows are only a neutral map reference;
-                        # no panel-cleaning status is coloured or shown.
-                        fill_color = "rgba(0,0,0,0)"
-                        hover_text = f"{zone_name}<br>Grass cutting: {'Completed' if grass_done else 'Pending'}"
-                    fig.add_trace(go.Scatter(
-                        x=[x * scale_x for x, y in polygon],
-                        y=[img_height - y * scale_y for x, y in polygon],
-                        mode="lines", fill="toself",
-                        fillcolor=fill_color,
-                        line=dict(color="#062337", width=1),
-                        hoverinfo="text",
-                        text=[hover_text] * len(polygon),
-                        showlegend=False,
-                    ))
 
     fig.update_xaxes(range=[0, img_width], visible=False, fixedrange=True, constrain="domain")
     fig.update_yaxes(range=[0, img_height], visible=False, fixedrange=True)
@@ -10064,7 +9961,7 @@ def main():
         reminders_page(db)
     elif page == "⚙️ Admin" and user.role == "admin":
         admin_page(db)
-
+ 
     # The MDP SOP assistant stays on the right side of the website and is
     # intentionally not added to the navigation menu.
     render_solar_sop_agent(plant)
@@ -10074,6 +9971,7 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
 
 
