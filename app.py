@@ -3,7 +3,7 @@ import os
 import re      
 import io       
 import json     
-import base64     
+import base64    
 import uuid        
 import hashlib    
 import hmac 
@@ -2791,27 +2791,32 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
         # Counts are read directly from the supplied sketch. The first bank is
         # a true 11-row x 5-column grid (55 cells), not 55 full-width stripes.
         block_specs = [
-            (.014, .025, .535, .342, "grid55"),  # 11 rows x 5 columns across the upper-left panel bank
-            (.550, .025, .640, .340, "y"),       # 9 rows: upper-centre bank
-            (.675, .025, .775, .340, "y"),       # 11 rows: upper-right bank
-            (.775, .025, .825, .340, "y"),       # 5 rows: narrow upper-right bank
-            (.825, .025, .900, .340, "y"),       # 11 rows: upper-east bank
-            (.900, .025, .980, .340, "y"),       # 11 rows: far upper-east bank
-            (.720, .355, .980, .545, "y"),       # 8 rows: middle-right bank
-            (.020, .355, .100, .545, "y"),       # 2 rows: short middle-west bank
-            (.100, .355, .200, .545, "y"),       # 11 rows: middle-west bank
-            (.200, .355, .300, .545, "y"),       # 11 rows: middle bank
-            (.300, .355, .400, .545, "y"),       # 11 rows: middle bank
+            # Upper row: main 11 x 5 bank, followed by 9, 11, 5, 11, 11 and 8-row banks.
+            (.014, .025, .535, .342, "grid55"),  # 11 rows x 5 columns
+            (.550, .025, .620, .340, "y"),       # 9 rows
+            (.625, .025, .695, .340, "y"),       # 11 rows
+            (.700, .025, .765, .340, "y"),       # 5 rows
+            (.770, .025, .840, .340, "y"),       # 11 rows
+            (.845, .025, .915, .340, "y"),       # 11 rows
+            (.920, .025, .985, .340, "y"),       # 8 rows: far upper-right bank
+
+            # Middle row: 2, 11, 11, 11, 7, 7, 7, 7, 5, 5 and 5 rows.
+            (.020, .355, .100, .545, "y"),       # 2 rows
+            (.100, .355, .200, .545, "y"),       # 11 rows
+            (.200, .355, .300, .545, "y"),       # 11 rows
+            (.300, .355, .400, .545, "y"),       # 11 rows
             (.400, .355, .455, .545, "y"),       # 7 rows
             (.455, .355, .510, .545, "y"),       # 7 rows
             (.510, .355, .565, .545, "y"),       # 7 rows
             (.565, .355, .620, .545, "y"),       # 7 rows
-            (.620, .355, .675, .545, "y"),       # 5 rows
-            (.675, .355, .720, .545, "y"),       # 5 rows
-            (.850, .355, .980, .545, "y"),       # 5 rows: middle-right bank
-            (.100, .600, .190, .980, "y"),       # 9 rows: lower-left bank
-            (.190, .600, .285, .980, "y"),       # 11 rows: lower bank
-            (.285, .600, .380, .980, "y"),       # 12 rows: lower-right bank
+            (.700, .355, .790, .545, "y"),       # 5 rows
+            (.800, .355, .890, .545, "y"),       # 5 rows
+            (.900, .355, .985, .545, "y"),       # 5 rows
+
+            # Lower row: 9, 11 and 12 rows.
+            (.100, .600, .190, .980, "y"),       # 9 rows
+            (.190, .600, .285, .980, "y"),       # 11 rows
+            (.285, .600, .380, .980, "y"),       # 12 rows
         ]
     elif plant_code == "MTR":
         # MTR panel rows cover the eight upper banks, short west-side groups,
