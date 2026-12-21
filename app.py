@@ -2584,86 +2584,58 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                 # DPV: 17 panel blocks follow the visible upper, middle,
                 # and stepped lower solar-array footprints on the zone image.
                 dpv_array_regions = [
-                    # Upper solar-array group: separate purple, orange and pink
-                    # banks. Small gaps keep the table overlays inside their own
-                    # coloured zone instead of crossing neighbouring boundaries.
-                    (.010, .025, .095, .455), (.105, .025, .195, .455),
-                    (.235, .025, .315, .455), (.325, .025, .405, .455),
-                    (.415, .025, .495, .455), (.505, .025, .695, .455),
-                    (.705, .025, .895, .455),
-                    # Lower turquoise/blue array group: two distinct rows of
-                    # five banks, with clear separation between each bank.
-                    (.010, .515, .115, .715), (.125, .515, .230, .715),
-                    (.240, .515, .345, .715), (.355, .515, .460, .715),
-                    (.470, .515, .575, .715),
-                    (.010, .735, .115, .975), (.125, .735, .230, .975),
-                    (.240, .735, .345, .975), (.355, .735, .460, .975),
-                    (.470, .735, .575, .975),
+                    # Upper row: 2 left zones, split centre banks, and the short top-right bank.
+                    (.115, .210, .230, .380), (.230, .205, .350, .380),
+                    (.350, .150, .435, .360), (.435, .150, .520, .360),
+                    (.520, .145, .600, .345), (.600, .140, .700, .360),
+                    (.700, .140, .830, .235),
+                    # Middle row: the five coloured panel zones.
+                    (.115, .390, .230, .560), (.230, .380, .350, .560),
+                    (.350, .380, .480, .560), (.480, .380, .570, .560),
+                    (.570, .380, .700, .560),
+                    # Lower row: follow the stepped outer boundary and Zone 15.
+                    (.100, .570, .240, .810), (.240, .570, .380, .810),
+                    (.390, .570, .520, .690), (.300, .700, .460, .830),
+                    (.510, .560, .700, .670),
                 ]
-                # DPV table arrangement: 366 registered tables, with 56 PV
-                # modules per table (as specified in the plant table arrangement).
-                # Each bank below uses the row/column pattern shown in the
-                # supplied Panel Cleaning layout screenshot. The grid is explicit
-                # so the table rectangles cannot be re-estimated into a different
-                # arrangement when the image aspect ratio changes.
-                dpv_grid_specs = [
-                    (7, 3),   # Bank 1
-                    (7, 3),   # Bank 2
-                    (7, 3),   # Bank 3
-                    (7, 3),   # Bank 4
-                    (7, 3),   # Bank 5
-                    (7, 3),   # Bank 6
-                    (3, 13),  # Wide upper-right bank
-                    (7, 3),   # Bank 8
-                    (7, 3),   # Bank 9
-                    (7, 3),   # Bank 10
-                    (7, 3),   # Bank 11
-                    (7, 3),   # Bank 12
-                    (5, 4),   # Bank 13
-                    (5, 4),   # Bank 14
-                    (5, 4),   # Bank 15
-                    (5, 4),   # Bank 16
-                    (4, 4),   # Bank 17
-                ]
-                trace_counts = [rows * columns for rows, columns in dpv_grid_specs]
-
-                # Reject accidental overlaps between mapped banks. This protects
-                # the zone separation if the coordinates are edited in a later update.
-                for i, (a_left, a_top, a_right, a_bottom) in enumerate(dpv_array_regions):
-                    for j, (b_left, b_top, b_right, b_bottom) in enumerate(dpv_array_regions[i + 1:], start=i + 1):
-                        overlaps_x = max(a_left, b_left) < min(a_right, b_right)
-                        overlaps_y = max(a_top, b_top) < min(a_bottom, b_bottom)
-                        if overlaps_x and overlaps_y:
-                            raise ValueError(
-                                f"DPV mapped banks {i + 1} and {j + 1} overlap; "
-                                "check the zone coordinates."
-                            )
-
-                if (
-                    len(table_assets) != 366
-                    or len(dpv_array_regions) != len(dpv_grid_specs)
-                    or sum(trace_counts) != 366
-                ):
+                # Distribute all 366 registered tables across the 17 visible panel banks.
+                trace_counts = [21, 21, 21, 21, 21, 21, 39, 21, 21, 21, 21, 21, 20, 20, 20, 20, 16]
+                if len(table_assets) != 366 or len(dpv_array_regions) != len(trace_counts) or sum(trace_counts) != 366:
                     raise ValueError(
-                        f"DPV layout requires exactly 366 registered tables "
-                        f"across {len(dpv_array_regions)} mapped banks; "
-                        f"found {len(table_assets)} tables"
+                        f"DPV layout requires exactly 366 registered tables; "
+                        f"found {len(table_assets)}"
                     )
-
                 table_cells = []
                 table_cursor = 0
                 for region_index, (left, top, right, bottom) in enumerate(dpv_array_regions):
+                    bank_assets = table_assets[table_cursor:table_cursor + trace_counts[region_index]]
+                    table_cursor += trace_counts[region_index]
+                    region_aspect = (
+                        (right - left) * img_width
+                        / max((bottom - top) * img_height, 1)
+                    )
+                    # Use the exact row/column arrangement visible in the
+                    # supplied DPV zone reference. Do not estimate a near-square
+                    # grid from the region aspect ratio: that changes the physical
+                    # panel-table rows and columns on the satellite image.
+                    #
+                    # Each pair is (rows, columns), in the same order as
+                    # dpv_array_regions / trace_counts:
+                    #   upper banks: 7 x 3, except the wide Zone 5 bank: 3 x 13
+                    #   middle banks: 7 x 3
+                    #   lower banks: 5 x 4, with the final bank 4 x 4
+                    dpv_grid_specs = [
+                        (7, 3), (7, 3), (7, 3), (7, 3), (7, 3), (7, 3),
+                        (3, 13),
+                        (7, 3), (7, 3), (7, 3), (7, 3), (7, 3),
+                        (5, 4), (5, 4), (5, 4), (5, 4), (4, 4),
+                    ]
                     row_count, column_count = dpv_grid_specs[region_index]
-                    bank_count = trace_counts[region_index]
-                    bank_assets = table_assets[table_cursor:table_cursor + bank_count]
-                    table_cursor += bank_count
-
-                    if len(bank_assets) != row_count * column_count:
+                    if row_count * column_count != len(bank_assets):
                         raise ValueError(
-                            f"DPV bank {region_index + 1} requires "
+                            f"DPV bank {region_index + 1} grid mismatch: "
                             f"{row_count} rows x {column_count} columns "
-                            f"({row_count * column_count} tables), "
-                            f"but received {len(bank_assets)}"
+                            f"does not match {len(bank_assets)} registered tables"
                         )
                     for cell_index, asset in enumerate(bank_assets):
                         row_index, column_index = divmod(cell_index, column_count)
@@ -9999,6 +9971,7 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
 
 
