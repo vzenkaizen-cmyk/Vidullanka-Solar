@@ -9436,6 +9436,15 @@ def _solar_sop_is_section_followup(question):
     return any(re.search(pattern, normalized) for pattern in section_patterns)
 
 
+def _solar_sop_keyboard_insert(value):
+    """Append a Sinhala keyboard character to the question field."""
+    current = st.session_state.get("solar_sop_question_input", "")
+    if value == "__BACKSPACE__":
+        st.session_state["solar_sop_question_input"] = current[:-1]
+    else:
+        st.session_state["solar_sop_question_input"] = current + value
+
+
 def render_solar_sop_agent(selected_plant=None):
     """Guided English/Sinhala SOP chat with topic shortcuts and follow-up choices."""
     defaults = {
@@ -9518,6 +9527,47 @@ def render_solar_sop_agent(selected_plant=None):
             label_visibility="collapsed",
         )
         language = st.session_state.solar_sop_language
+
+        if language == "Sinhala":
+            st.caption("සිංහල යතුරුපුවරුව")
+            sinhala_keys = [
+                ["අ", "ආ", "ඇ", "ඈ", "ඉ", "ඊ", "උ", "ඌ"],
+                ["එ", "ඒ", "ඔ", "ඕ", "ක", "ඛ", "ග", "ඝ"],
+                ["ච", "ඡ", "ජ", "ඣ", "ට", "ඨ", "ඩ", "ඪ"],
+                ["ත", "ථ", "ද", "ධ", "න", "ප", "ඵ", "බ"],
+                ["භ", "ම", "ය", "ර", "ල", "ව", "ස", "හ"],
+                ["ළ", "ෆ", "ං", "ඃ", "්", "ා", "ැ", "ෑ"],
+            ]
+            for row_index, key_row in enumerate(sinhala_keys):
+                keyboard_cols = st.columns(len(key_row), gap="small")
+                for key_col, character in zip(keyboard_cols, key_row):
+                    with key_col:
+                        st.button(
+                            character,
+                            key=f"sinhala_key_{row_index}_{ord(character)}",
+                            help=f"Insert {character}",
+                            on_click=_solar_sop_keyboard_insert,
+                            args=(character,),
+                            use_container_width=True,
+                        )
+            space_col, backspace_col = st.columns([3, 1], gap="small")
+            with space_col:
+                st.button(
+                    "Space",
+                    key="sinhala_key_space",
+                    on_click=_solar_sop_keyboard_insert,
+                    args=(" ",),
+                    use_container_width=True,
+                )
+            with backspace_col:
+                st.button(
+                    "⌫",
+                    key="sinhala_key_backspace",
+                    help="Delete the last character",
+                    on_click=_solar_sop_keyboard_insert,
+                    args=("__BACKSPACE__",),
+                    use_container_width=True,
+                )
 
         try:
             pages, source_name = load_mdp_sop_pages() if is_mdp_site else ([], None)
