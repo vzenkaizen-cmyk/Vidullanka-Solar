@@ -3348,7 +3348,7 @@ def render_plant_details_and_specs(db, plant):
     st.markdown("## Power Plant Details")
     detail_rows = [
         ("Plant", display_plant_name(plant)), ("Site code", display_site_code(plant)),
-        ("AC Capacity", f"{plant.capacity_mw:g} MW"),
+        ("AC Capacity", f"{(2 if (plant.code or "").strip().upper() in {"HS1", "HRN", "HRN1"} else (plant.capacity_mw or 0)):g} MW"),
         ("Inverters", f"{plant.inverter_count}"), ("Solar tables", f"{plant.table_count}"),
         ("Zones", f"{plant.zone_count}"), ("Operating staff", str(staff_count)),
         ("Plant In-Charge / Supervisor", supervisor), ("Immediate Reportee", engineer),
@@ -9502,15 +9502,10 @@ def render_solar_sop_agent(selected_plant=None):
                 st.session_state.solar_sop_agent_open = False
                 st.rerun()
 
-        # One compact language selector replaces the two separate language tabs.
-        st.session_state.solar_sop_language = st.selectbox(
-            "Answer language",
-            ["English", "Sinhala"],
-            index=0 if st.session_state.solar_sop_language == "English" else 1,
-            key="solar_sop_language_selector",
-            label_visibility="collapsed",
-        )
-        language = st.session_state.solar_sop_language
+        # Keep the SOP assistant in English; the language dropdown has been removed.
+        language = "English"
+        st.session_state.solar_sop_language = language
+        st.session_state.solar_sop_last_language = language
 
         try:
             pages, source_name = load_mdp_sop_pages() if is_mdp_site else ([], None)
