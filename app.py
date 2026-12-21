@@ -3,8 +3,8 @@ import os
 import re      
 import io       
 import json     
-import base64     
-import uuid         
+import base64    
+import uuid        
 import hashlib    
 import hmac 
 import smtplib 
@@ -8335,11 +8335,10 @@ and records/checklists only when relevant and supported. Preserve exact values,
 roles, technical terms and identifiers. Never invent a missing step, frequency,
 setting, threshold, approval or responsible person. If evidence is incomplete,
 say exactly what is not specified and ask one focused clarification.
-Follow the language explicitly selected by the user in the assistant interface. When
-Sinhala is selected, write only in natural, grammatically correct Sinhala. When English
-is selected, provide a complete English answer followed by its complete Sinhala
-translation under separate headings. Keep standard technical abbreviations and
-official identifiers. Do not answer questions about panel cleaning
+Follow the language explicitly selected by the user in the assistant interface. Write
+only in that language: natural, grammatically correct Sinhala when Sinhala is selected,
+or clear professional English when English is selected. Keep standard technical
+abbreviations and official identifiers. Do not answer questions about panel cleaning
 or grass cutting unless the retrieved MDP SOP explicitly covers them.
 """.strip()
 
@@ -8498,13 +8497,10 @@ def answer_from_mdp_sop(
         )
     else:
         language_rule = (
-            "Write the answer bilingually in TWO clearly separated parts: first a "
-            "complete, clear professional English answer, then a complete, natural, "
-            "grammatically correct Sinhala translation of that same answer. Translate "
-            "all explanations and section summaries; retain official SOP numbers, "
-            "equipment names and standard abbreviations such as MDB, PPE and CHK-001. "
-            "Do not omit either language, shorten the Sinhala version, or add facts "
-            "that are not supported by the supplied MDP SOP source."
+            "Write in clear professional English. When the selected SOP provides a "
+            "bilingual heading or section, include the original Sinhala text together "
+            "with the complete English text. Preserve full sentences; do not truncate "
+            "or machine-translate source wording."
         )
 
     system_prompt = """
@@ -8525,13 +8521,14 @@ REQUIRED ANSWER LAYOUT
    identifier. Do not add a second checklist identifier from another SOP or
    from a neighbouring section.
 6. After the reference block, write **Relevant source details**.
-   For an SOP summary or overall question, provide a useful, meaningful summary
-   of every relevant section and subsection in the selected SOP, in the source's
-   order. Use the SOP's own section headings as subheadings. Under each heading,
-   explain what the section means in practical terms using complete sentences;
-   include key actions, conditions, responsibilities, frequencies and records
-   only when stated in the source. Avoid copied fragments, disconnected extracted
-   sentences, repetitive wording and empty headings. Do not invent missing content.
+   For an SOP summary or overall question, cover every section and subsection
+   present in the selected SOP, in the source's order. Use the SOP's section
+   headings as subheadings (such as Purpose, Scope, Required PPE, Safety
+   Precautions, Procedure, Responsibilities, Checklist and Records, and any
+   SOP-specific subsections). Under each heading, explain the actual source
+   instructions in complete, concise sentences; do not return only a title or
+   fragment. Include all relevant source-supported subcategories and do not
+   invent missing headings or content.
 7. Do not mention PDF page numbers, page ranges, page citations, or page labels
    anywhere in the answer.
 8. Do not add an extra title heading before or after the SOP Reference block.
@@ -8595,10 +8592,6 @@ MDP SOP SOURCE EXCERPTS:
 
 Write the final answer now. Be sufficiently detailed to resolve the user's
 question, use a logical flow and do not omit relevant source-supported steps.
-When English is selected, structure the response as **English** followed by
-**සිංහල** and provide the same complete source-grounded explanation in both.
-Under Relevant source details, summarize the source meaningfully under its own
-section headings rather than listing raw extracted text.
 """.strip()
 
     # Generate each turn from the current question and the explicitly supplied
@@ -8636,13 +8629,6 @@ section headings rather than listing raw extracted text.
             )
         else:
             generated = reference_block + "\n\n" + generated.strip()
-
-        # Enforce bilingual output in English mode even if the model omits
-        # the Sinhala half despite the explicit language instruction.
-        if language == "English" and not re.search(r"[\u0D80-\u0DFF]", generated):
-            sinhala_version = _solar_sop_translate(generated, "Sinhala")
-            if sinhala_version and sinhala_version != generated:
-                generated += "\n\n---\n\n**සිංහල**\n\n" + sinhala_version
         return generated, matches
 
     # Deterministic fallback for deployments where no LLM API key is configured.
@@ -8702,10 +8688,6 @@ section headings rather than listing raw extracted text.
         "**Relevant source details**\n\n"
         + "\n".join(f"- {item}" for item in answer_items)
     )
-    if language == "English":
-        sinhala_version = _solar_sop_translate(response, "Sinhala")
-        if sinhala_version and sinhala_version != response:
-            response += "\n\n---\n\n**සිංහල**\n\n" + sinhala_version
     return response, matches
 
 
@@ -9092,28 +9074,6 @@ def _solar_sop_match_procedures(keyword, pages):
     }
     if re.search(r"a\s*/\s*c|air[- ]conditioning|\bac\b", query):
         return with_source_titles([item for item in _solar_sop_procedure_catalog() if item["number"].endswith("SOP-012")])
-    # Explicit SOP names and checklist IDs should resolve to that SOP alone.
-    exact_sop_queries = {
-        "daily inspection": "SOP-005", "daily check": "SOP-005", "chk-001": "SOP-005",
-        "panel inspection": "SOP-006", "chk-002": "SOP-006",
-        "inverter inspection": "SOP-007", "inverters inspection": "SOP-007", "chk-003": "SOP-007",
-        "dc cable inspection": "SOP-008", "chk-004": "SOP-008",
-        "mdb inspection": "SOP-009", "chk-005": "SOP-009",
-        "switchyard inspection": "SOP-010", "switch yard inspection": "SOP-010", "chk-006": "SOP-010",
-        "diesel generator inspection": "SOP-011", "chk-007": "SOP-011",
-        "chk-008": "SOP-012", "inventory process": "SOP-014",
-    }
-    normalized_query = re.sub(r"[^a-z0-9/-]+", " ", query)
-    exact_code = next(
-        (code for phrase, code in exact_sop_queries.items() if phrase in normalized_query),
-        None,
-    )
-    if exact_code:
-        return with_source_titles([
-            item for item in _solar_sop_procedure_catalog()
-            if item["number"].endswith(exact_code)
-        ])
-
     if "lockout" in query or "tagout" in query or "loto" in query:
         return with_source_titles([item for item in _solar_sop_procedure_catalog() if item["number"].endswith("SOP-003")])
     if "shutdown" in query or "shut down" in query:
@@ -9314,15 +9274,7 @@ def _solar_sop_followup_options(procedure, pages, language="English"):
             if language == "English"
             else ("පිරික්සුම් ලැයිස්තුව සහ වාර්තා", "Show the checklist and records guidance in the selected SOP.")
         )
-    # A section may match by heading and checklist metadata; show it once.
-    unique_options = []
-    seen_labels = set()
-    for option in options:
-        label_key = option[0].casefold()
-        if label_key not in seen_labels:
-            seen_labels.add(label_key)
-            unique_options.append(option)
-    return unique_options
+    return options
 
 
 
@@ -9454,15 +9406,6 @@ def _solar_sop_is_section_followup(question):
     return any(re.search(pattern, normalized) for pattern in section_patterns)
 
 
-def _solar_sop_keyboard_insert(value):
-    """Append a Sinhala keyboard character to the question field."""
-    current = st.session_state.get("solar_sop_question_input", "")
-    if value == "__BACKSPACE__":
-        st.session_state["solar_sop_question_input"] = current[:-1]
-    else:
-        st.session_state["solar_sop_question_input"] = current + value
-
-
 def render_solar_sop_agent(selected_plant=None):
     """Guided English/Sinhala SOP chat with topic shortcuts and follow-up choices."""
     defaults = {
@@ -9546,47 +9489,6 @@ def render_solar_sop_agent(selected_plant=None):
         )
         language = st.session_state.solar_sop_language
 
-        if language == "Sinhala":
-            st.caption("සිංහල යතුරුපුවරුව")
-            sinhala_keys = [
-                ["අ", "ආ", "ඇ", "ඈ", "ඉ", "ඊ", "උ", "ඌ"],
-                ["එ", "ඒ", "ඔ", "ඕ", "ක", "ඛ", "ග", "ඝ"],
-                ["ච", "ඡ", "ජ", "ඣ", "ට", "ඨ", "ඩ", "ඪ"],
-                ["ත", "ථ", "ද", "ධ", "න", "ප", "ඵ", "බ"],
-                ["භ", "ම", "ය", "ර", "ල", "ව", "ස", "හ"],
-                ["ළ", "ෆ", "ං", "ඃ", "්", "ා", "ැ", "ෑ"],
-            ]
-            for row_index, key_row in enumerate(sinhala_keys):
-                keyboard_cols = st.columns(len(key_row), gap="small")
-                for key_col, character in zip(keyboard_cols, key_row):
-                    with key_col:
-                        st.button(
-                            character,
-                            key=f"sinhala_key_{row_index}_{ord(character)}",
-                            help=f"Insert {character}",
-                            on_click=_solar_sop_keyboard_insert,
-                            args=(character,),
-                            use_container_width=True,
-                        )
-            space_col, backspace_col = st.columns([3, 1], gap="small")
-            with space_col:
-                st.button(
-                    "Space",
-                    key="sinhala_key_space",
-                    on_click=_solar_sop_keyboard_insert,
-                    args=(" ",),
-                    use_container_width=True,
-                )
-            with backspace_col:
-                st.button(
-                    "⌫",
-                    key="sinhala_key_backspace",
-                    help="Delete the last character",
-                    on_click=_solar_sop_keyboard_insert,
-                    args=("__BACKSPACE__",),
-                    use_container_width=True,
-                )
-
         try:
             pages, source_name = load_mdp_sop_pages() if is_mdp_site else ([], None)
         except Exception as exc:
@@ -9662,10 +9564,7 @@ def render_solar_sop_agent(selected_plant=None):
             with st.form("solar_sop_question_form", clear_on_submit=True):
                 question = st.text_input(
                     input_label,
-                    placeholder=(
-                        "ඔබගේ ප්‍රශ්නය මෙහි ටයිප් කරන්න…"
-                        if language == "Sinhala" else input_label
-                    ),
+                    placeholder=input_label,
                     label_visibility="collapsed",
                     key="solar_sop_question_input",
                 )
@@ -9810,20 +9709,24 @@ def render_solar_sop_agent(selected_plant=None):
                         selected_options = _solar_sop_followup_options(
                             procedure, selected_pages, language
                         )
-                        summary_question = (
-                            f"Give a concise but complete overall summary of {procedure['number']} "
-                            f"({procedure['title']}). Cover every section and subsection in the SOP "
-                            "in source order, summarizing the actual instructions. Include procedure "
-                            "steps and responsibilities when present."
+                        reference_lines = [
+                            "**SOP Reference**",
+                            "",
+                            f"- **SOP No.:** {procedure['number']}",
+                            f"- **SOP Title:** {procedure['title']}",
+                        ]
+                        if procedure.get("checklist"):
+                            reference_lines.append(
+                                f"- **Checklist reference:** {procedure['checklist']}"
+                            )
+                        response = (
+                            "\n".join(reference_lines)
+                            + "\n\n**Relevant source details**"
                         )
-                        response, _ = answer_from_mdp_sop(
-                            summary_question,
-                            selected_pages,
-                            language,
-                            history=st.session_state.solar_sop_chat_history,
-                            thread_id=st.session_state.solar_sop_thread_id,
-                            procedure_override=procedure,
-                        )
+                        if selected_options:
+                            response += "\n\n" + "\n".join(
+                                f"- {label}" for label, _ in selected_options
+                            )
                         st.session_state.solar_sop_chat_history.append(
                             {"role": "assistant", "content": response}
                         )
@@ -10045,6 +9948,7 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
 
 
