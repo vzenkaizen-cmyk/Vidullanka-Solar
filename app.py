@@ -5144,22 +5144,25 @@ def _render_inspection_category(db, user, plant, category):
                 ])
 
                 with inverter_main_tab:
-                    # Each configured inverter has its own selectable tab.
-                    # The configured asset list is retained (no hardcoded asset count).
-                    daily_tabs = st.tabs(asset_rows)
-                    for inverter_tab, asset in zip(daily_tabs, asset_rows):
-                        with inverter_tab:
-                            with st.container(border=True):
-                                st.markdown(
-                                    f'<div class="inspection-asset-box">{asset}</div>',
-                                    unsafe_allow_html=True,
-                                )
-                                old_record = old_records.get(asset)
-                                st.markdown("**Inverter Checks**")
-                                for item in inverter_items:
-                                    item_index = item_index_map[item]
-                                    with st.container(border=True):
+                    # Show several inverter check cards at once so crews can review
+                    # multiple assets in one pass without opening individual tabs.
+                    row_size = 4
+                    for row_start in range(0, len(asset_rows), row_size):
+                        row_assets = asset_rows[row_start:row_start + row_size]
+                        inverter_cols = st.columns(len(row_assets), gap="small")
+                        for inverter_col, asset in zip(inverter_cols, row_assets):
+                            with inverter_col:
+                                with st.container(border=True):
+                                    st.markdown(
+                                        f'<div class="inspection-asset-box">{asset}</div>',
+                                        unsafe_allow_html=True,
+                                    )
+                                    old_record = old_records.get(asset)
+                                    st.markdown("**Inverter Checks**")
+                                    for item in inverter_items:
+                                        item_index = item_index_map[item]
                                         st.markdown(
+                                            f'<div class="inspection-group-item">'
                                             f'<div class="inspection-item-name">{item_index + 1}. '
                                             f'{_inspection_display_item(item)}</div>',
                                             unsafe_allow_html=True,
