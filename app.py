@@ -5158,7 +5158,6 @@ def _render_inspection_category(db, user, plant, category):
                                         unsafe_allow_html=True,
                                     )
                                     old_record = old_records.get(asset)
-                                    st.markdown("**Inverter Checks**")
                                     for item in inverter_items:
                                         item_index = item_index_map[item]
                                         st.markdown(
