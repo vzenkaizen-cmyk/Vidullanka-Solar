@@ -3,8 +3,8 @@ import os
 import re      
 import io       
 import json     
-import base64     
-import uuid         
+import base64    
+import uuid        
 import hashlib    
 import hmac 
 import smtplib 
@@ -9074,28 +9074,6 @@ def _solar_sop_match_procedures(keyword, pages):
     }
     if re.search(r"a\s*/\s*c|air[- ]conditioning|\bac\b", query):
         return with_source_titles([item for item in _solar_sop_procedure_catalog() if item["number"].endswith("SOP-012")])
-    # Explicit SOP names and checklist IDs should resolve to that SOP alone.
-    exact_sop_queries = {
-        "daily inspection": "SOP-005", "daily check": "SOP-005", "chk-001": "SOP-005",
-        "panel inspection": "SOP-006", "chk-002": "SOP-006",
-        "inverter inspection": "SOP-007", "inverters inspection": "SOP-007", "chk-003": "SOP-007",
-        "dc cable inspection": "SOP-008", "chk-004": "SOP-008",
-        "mdb inspection": "SOP-009", "chk-005": "SOP-009",
-        "switchyard inspection": "SOP-010", "switch yard inspection": "SOP-010", "chk-006": "SOP-010",
-        "diesel generator inspection": "SOP-011", "chk-007": "SOP-011",
-        "chk-008": "SOP-012", "inventory process": "SOP-014",
-    }
-    normalized_query = re.sub(r"[^a-z0-9/-]+", " ", query)
-    exact_code = next(
-        (code for phrase, code in exact_sop_queries.items() if phrase in normalized_query),
-        None,
-    )
-    if exact_code:
-        return with_source_titles([
-            item for item in _solar_sop_procedure_catalog()
-            if item["number"].endswith(exact_code)
-        ])
-
     if "lockout" in query or "tagout" in query or "loto" in query:
         return with_source_titles([item for item in _solar_sop_procedure_catalog() if item["number"].endswith("SOP-003")])
     if "shutdown" in query or "shut down" in query:
@@ -9296,15 +9274,7 @@ def _solar_sop_followup_options(procedure, pages, language="English"):
             if language == "English"
             else ("පිරික්සුම් ලැයිස්තුව සහ වාර්තා", "Show the checklist and records guidance in the selected SOP.")
         )
-    # A section may match by heading and checklist metadata; show it once.
-    unique_options = []
-    seen_labels = set()
-    for option in options:
-        label_key = option[0].casefold()
-        if label_key not in seen_labels:
-            seen_labels.add(label_key)
-            unique_options.append(option)
-    return unique_options
+    return options
 
 
 
@@ -9436,15 +9406,6 @@ def _solar_sop_is_section_followup(question):
     return any(re.search(pattern, normalized) for pattern in section_patterns)
 
 
-def _solar_sop_keyboard_insert(value):
-    """Append a Sinhala keyboard character to the question field."""
-    current = st.session_state.get("solar_sop_question_input", "")
-    if value == "__BACKSPACE__":
-        st.session_state["solar_sop_question_input"] = current[:-1]
-    else:
-        st.session_state["solar_sop_question_input"] = current + value
-
-
 def render_solar_sop_agent(selected_plant=None):
     """Guided English/Sinhala SOP chat with topic shortcuts and follow-up choices."""
     defaults = {
@@ -9527,47 +9488,6 @@ def render_solar_sop_agent(selected_plant=None):
             label_visibility="collapsed",
         )
         language = st.session_state.solar_sop_language
-
-        if language == "Sinhala":
-            st.caption("සිංහල යතුරුපුවරුව")
-            sinhala_keys = [
-                ["අ", "ආ", "ඇ", "ඈ", "ඉ", "ඊ", "උ", "ඌ"],
-                ["එ", "ඒ", "ඔ", "ඕ", "ක", "ඛ", "ග", "ඝ"],
-                ["ච", "ඡ", "ජ", "ඣ", "ට", "ඨ", "ඩ", "ඪ"],
-                ["ත", "ථ", "ද", "ධ", "න", "ප", "ඵ", "බ"],
-                ["භ", "ම", "ය", "ර", "ල", "ව", "ස", "හ"],
-                ["ළ", "ෆ", "ං", "ඃ", "්", "ා", "ැ", "ෑ"],
-            ]
-            for row_index, key_row in enumerate(sinhala_keys):
-                keyboard_cols = st.columns(len(key_row), gap="small")
-                for key_col, character in zip(keyboard_cols, key_row):
-                    with key_col:
-                        st.button(
-                            character,
-                            key=f"sinhala_key_{row_index}_{ord(character)}",
-                            help=f"Insert {character}",
-                            on_click=_solar_sop_keyboard_insert,
-                            args=(character,),
-                            use_container_width=True,
-                        )
-            space_col, backspace_col = st.columns([3, 1], gap="small")
-            with space_col:
-                st.button(
-                    "Space",
-                    key="sinhala_key_space",
-                    on_click=_solar_sop_keyboard_insert,
-                    args=(" ",),
-                    use_container_width=True,
-                )
-            with backspace_col:
-                st.button(
-                    "⌫",
-                    key="sinhala_key_backspace",
-                    help="Delete the last character",
-                    on_click=_solar_sop_keyboard_insert,
-                    args=("__BACKSPACE__",),
-                    use_container_width=True,
-                )
 
         try:
             pages, source_name = load_mdp_sop_pages() if is_mdp_site else ([], None)
@@ -9789,19 +9709,26 @@ def render_solar_sop_agent(selected_plant=None):
                         selected_options = _solar_sop_followup_options(
                             procedure, selected_pages, language
                         )
-                        summary_question = (
-                            f"Give a concise but complete overall summary of {procedure['number']} "
-                            f"({procedure['title']}). Cover every section and subsection in the SOP "
-                            "in source order, summarizing the actual instructions. Include procedure "
-                            "steps and responsibilities when present."
+                        reference_lines = [
+                            "**SOP Reference**",
+                            "",
+                            f"- **SOP No.:** {procedure['number']}",
+                            f"- **SOP Title:** {procedure['title']}",
+                        ]
+                        if procedure.get("checklist"):
+                            reference_lines.append(
+                                f"- **Checklist reference:** {procedure['checklist']}"
+                            )
+                        response = (
+                            "\n".join(reference_lines)
+                            + "\n\n**Relevant source details**"
                         )
-                        response, _ = answer_from_mdp_sop(
-                            summary_question,
-                            selected_pages,
-                            language,
-                            history=st.session_state.solar_sop_chat_history,
-                            thread_id=st.session_state.solar_sop_thread_id,
-                            procedure_override=procedure,
+                        if selected_options:
+                            response += "\n\n" + "\n".join(
+                                f"- {label}" for label, _ in selected_options
+                            )
+                        st.session_state.solar_sop_chat_history.append(
+                            {"role": "assistant", "content": response}
                         )
                         # Preserve the original search topic so "Select another procedure"
                         # can show the other matching SOPs for that same query.
@@ -9845,7 +9772,7 @@ def render_solar_sop_agent(selected_plant=None):
                     _solar_sop_pages_for_procedure(selected_procedure, pages),
                     language,
                 )
-                followup_heading = ( 
+                followup_heading = (
                     "What would you like to know next?"
                     if language == "English"
                     else "ඊළඟට දැනගැනීමට අවශ්‍ය කුමක්ද?"
@@ -10021,6 +9948,7 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
 
 
