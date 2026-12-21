@@ -9074,6 +9074,28 @@ def _solar_sop_match_procedures(keyword, pages):
     }
     if re.search(r"a\s*/\s*c|air[- ]conditioning|\bac\b", query):
         return with_source_titles([item for item in _solar_sop_procedure_catalog() if item["number"].endswith("SOP-012")])
+    # Explicit SOP names and checklist IDs should resolve to that SOP alone.
+    exact_sop_queries = {
+        "daily inspection": "SOP-005", "daily check": "SOP-005", "chk-001": "SOP-005",
+        "panel inspection": "SOP-006", "chk-002": "SOP-006",
+        "inverter inspection": "SOP-007", "inverters inspection": "SOP-007", "chk-003": "SOP-007",
+        "dc cable inspection": "SOP-008", "chk-004": "SOP-008",
+        "mdb inspection": "SOP-009", "chk-005": "SOP-009",
+        "switchyard inspection": "SOP-010", "switch yard inspection": "SOP-010", "chk-006": "SOP-010",
+        "diesel generator inspection": "SOP-011", "chk-007": "SOP-011",
+        "chk-008": "SOP-012", "inventory process": "SOP-014",
+    }
+    normalized_query = re.sub(r"[^a-z0-9/-]+", " ", query)
+    exact_code = next(
+        (code for phrase, code in exact_sop_queries.items() if phrase in normalized_query),
+        None,
+    )
+    if exact_code:
+        return with_source_titles([
+            item for item in _solar_sop_procedure_catalog()
+            if item["number"].endswith(exact_code)
+        ])
+
     if "lockout" in query or "tagout" in query or "loto" in query:
         return with_source_titles([item for item in _solar_sop_procedure_catalog() if item["number"].endswith("SOP-003")])
     if "shutdown" in query or "shut down" in query:
@@ -9274,7 +9296,15 @@ def _solar_sop_followup_options(procedure, pages, language="English"):
             if language == "English"
             else ("පිරික්සුම් ලැයිස්තුව සහ වාර්තා", "Show the checklist and records guidance in the selected SOP.")
         )
-    return options
+    # A section may match by heading and checklist metadata; show it once.
+    unique_options = []
+    seen_labels = set()
+    for option in options:
+        label_key = option[0].casefold()
+        if label_key not in seen_labels:
+            seen_labels.add(label_key)
+            unique_options.append(option)
+    return unique_options
 
 
 
@@ -9709,26 +9739,19 @@ def render_solar_sop_agent(selected_plant=None):
                         selected_options = _solar_sop_followup_options(
                             procedure, selected_pages, language
                         )
-                        reference_lines = [
-                            "**SOP Reference**",
-                            "",
-                            f"- **SOP No.:** {procedure['number']}",
-                            f"- **SOP Title:** {procedure['title']}",
-                        ]
-                        if procedure.get("checklist"):
-                            reference_lines.append(
-                                f"- **Checklist reference:** {procedure['checklist']}"
-                            )
-                        response = (
-                            "\n".join(reference_lines)
-                            + "\n\n**Relevant source details**"
+                        summary_question = (
+                            f"Give a concise but complete overall summary of {procedure['number']} "
+                            f"({procedure['title']}). Cover every section and subsection in the SOP "
+                            "in source order, summarizing the actual instructions. Include procedure "
+                            "steps and responsibilities when present."
                         )
-                        if selected_options:
-                            response += "\n\n" + "\n".join(
-                                f"- {label}" for label, _ in selected_options
-                            )
-                        st.session_state.solar_sop_chat_history.append(
-                            {"role": "assistant", "content": response}
+                        response, _ = answer_from_mdp_sop(
+                            summary_question,
+                            selected_pages,
+                            language,
+                            history=st.session_state.solar_sop_chat_history,
+                            thread_id=st.session_state.solar_sop_thread_id,
+                            procedure_override=procedure,
                         )
                         # Preserve the original search topic so "Select another procedure"
                         # can show the other matching SOPs for that same query.
