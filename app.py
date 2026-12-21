@@ -9845,7 +9845,7 @@ def render_solar_sop_agent(selected_plant=None):
                     _solar_sop_pages_for_procedure(selected_procedure, pages),
                     language,
                 )
-                followup_heading = (
+                followup_heading = ( 
                     "What would you like to know next?"
                     if language == "English"
                     else "ඊළඟට දැනගැනීමට අවශ්‍ය කුමක්ද?"
