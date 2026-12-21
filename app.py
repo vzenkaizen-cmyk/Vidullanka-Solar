@@ -3,11 +3,11 @@ import os
 import re      
 import io       
 import json      
-import base64     
+import base64    
 import uuid        
 import hashlib    
 import hmac 
-import smtplib  
+import smtplib 
 from datetime import date, datetime, timedelta   
 from email.message import EmailMessage
  
@@ -2614,11 +2614,29 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                         (right - left) * img_width
                         / max((bottom - top) * img_height, 1)
                     )
-                    # Use row-major horizontal cells in each mapped array block.
-                    column_count = max(
-                        1, int((len(bank_assets) * region_aspect / 2) ** 0.5)
-                    )
-                    row_count = (len(bank_assets) + column_count - 1) // column_count
+                    # Use the exact row/column arrangement visible in the
+                    # supplied DPV zone reference. Do not estimate a near-square
+                    # grid from the region aspect ratio: that changes the physical
+                    # panel-table rows and columns on the satellite image.
+                    #
+                    # Each pair is (rows, columns), in the same order as
+                    # dpv_array_regions / trace_counts:
+                    #   upper banks: 7 x 3, except the wide Zone 5 bank: 3 x 13
+                    #   middle banks: 7 x 3
+                    #   lower banks: 5 x 4, with the final bank 4 x 4
+                    dpv_grid_specs = [
+                        (7, 3), (7, 3), (7, 3), (7, 3), (7, 3), (7, 3),
+                        (3, 13),
+                        (7, 3), (7, 3), (7, 3), (7, 3), (7, 3),
+                        (5, 4), (5, 4), (5, 4), (5, 4), (4, 4),
+                    ]
+                    row_count, column_count = dpv_grid_specs[region_index]
+                    if row_count * column_count != len(bank_assets):
+                        raise ValueError(
+                            f"DPV bank {region_index + 1} grid mismatch: "
+                            f"{row_count} rows x {column_count} columns "
+                            f"does not match {len(bank_assets)} registered tables"
+                        )
                     for cell_index, asset in enumerate(bank_assets):
                         row_index, column_index = divmod(cell_index, column_count)
                         cell_left = left + column_index * (right - left) / column_count
