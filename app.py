@@ -2,7 +2,7 @@
 import os    
 import re      
 import io       
-import json       
+import json      
 import base64    
 import uuid        
 import hashlib    
@@ -2584,19 +2584,21 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                 # DPV: 17 panel blocks follow the visible upper, middle,
                 # and stepped lower solar-array footprints on the zone image.
                 dpv_array_regions = [
-                    # Upper row: 2 left zones, split centre banks, and the short top-right bank.
-                    (.115, .210, .230, .380), (.230, .205, .350, .380),
-                    (.350, .150, .435, .360), (.435, .150, .520, .360),
-                    (.520, .145, .600, .345), (.600, .140, .700, .360),
-                    (.700, .140, .830, .235),
-                    # Middle row: the five coloured panel zones.
-                    (.115, .390, .230, .560), (.230, .380, .350, .560),
-                    (.350, .380, .480, .560), (.480, .380, .570, .560),
-                    (.570, .380, .700, .560),
-                    # Lower row: follow the stepped outer boundary and Zone 15.
-                    (.100, .570, .240, .810), (.240, .570, .380, .810),
-                    (.390, .570, .520, .690), (.300, .700, .460, .830),
-                    (.510, .560, .700, .670),
+                    # Upper solar-array group: separate purple, orange and pink
+                    # banks. Small gaps keep the table overlays inside their own
+                    # coloured zone instead of crossing neighbouring boundaries.
+                    (.010, .025, .095, .455), (.105, .025, .195, .455),
+                    (.235, .025, .315, .455), (.325, .025, .405, .455),
+                    (.415, .025, .495, .455), (.505, .025, .695, .455),
+                    (.705, .025, .895, .455),
+                    # Lower turquoise/blue array group: two distinct rows of
+                    # five banks, with clear separation between each bank.
+                    (.010, .515, .115, .715), (.125, .515, .230, .715),
+                    (.240, .515, .345, .715), (.355, .515, .460, .715),
+                    (.470, .515, .575, .715),
+                    (.010, .735, .115, .975), (.125, .735, .230, .975),
+                    (.240, .735, .345, .975), (.355, .735, .460, .975),
+                    (.470, .735, .575, .975),
                 ]
                 # DPV table arrangement: 366 registered tables, with 56 PV
                 # modules per table (as specified in the plant table arrangement).
@@ -2624,6 +2626,19 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                     (4, 4),   # Bank 17
                 ]
                 trace_counts = [rows * columns for rows, columns in dpv_grid_specs]
+
+                # Reject accidental overlaps between mapped banks. This protects
+                # the zone separation if the coordinates are edited in a later update.
+                for i, (a_left, a_top, a_right, a_bottom) in enumerate(dpv_array_regions):
+                    for j, (b_left, b_top, b_right, b_bottom) in enumerate(dpv_array_regions[i + 1:], start=i + 1):
+                        overlaps_x = max(a_left, b_left) < min(a_right, b_right)
+                        overlaps_y = max(a_top, b_top) < min(a_bottom, b_bottom)
+                        if overlaps_x and overlaps_y:
+                            raise ValueError(
+                                f"DPV mapped banks {i + 1} and {j + 1} overlap; "
+                                "check the zone coordinates."
+                            )
+
                 if (
                     len(table_assets) != 366
                     or len(dpv_array_regions) != len(dpv_grid_specs)
