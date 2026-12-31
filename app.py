@@ -1,7 +1,7 @@
 
 import os    
 import re      
-import io        
+import io       
 import json       
 import base64    
 import uuid        
@@ -2558,11 +2558,11 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                 (.307, .680),  # Z12 — inset from the lower blue-zone boundary
                 (.442, .645),  # Z13 — inset from the lower-centre yellow-zone boundary
                 (.374, .755),  # Z14 — lower-middle turquoise zone; keep marker inside its own zone
-                (.583, .610),  # Z15 — inset from the lower-right pink-zone boundary
+                (.735, .610),  # Z15 — moved into the sand area outside the lower-right panel boundary
                 # New sand-side grass-cutting zones surrounding the panel footprint.
                 (.245, .855),  # Z16 — lower sand strip, centre-left
                 (.105, .835),  # Z17 — lower-left sand corner
-                (.105, .665),  # Z18 — left lower sand strip
+                (.055, .665),  # Z18 — shifted left into the sand area outside the panel boundary
                 (.105, .485),  # Z19 — left middle sand strip
                 (.105, .300),  # Z20 — left upper sand strip
                 (.190, .155),  # Z21 — upper-left sand strip
