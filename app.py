@@ -1,6 +1,6 @@
 
 import os    
-import re       
+import re      
 import io       
 import json       
 import base64    
@@ -2562,14 +2562,14 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                 # New sand-side grass-cutting zones surrounding the panel footprint.
                 (.245, .855),  # Z16 — lower sand strip, centre-left
                 (.105, .835),  # Z17 — lower-left sand corner
-                (.055, .665),  # Z18 — shifted left into the sand area outside the panel boundary
+                (.080, .700),  # Z18 — moved to the marked left-side sand area outside the panel boundary
                 (.105, .485),  # Z19 — left middle sand strip
                 (.105, .300),  # Z20 — left upper sand strip
                 (.190, .155),  # Z21 — upper-left sand strip
                 (.315, .145),  # Z22 — upper centre-left sand strip
                 (.455, .125),  # Z23 — upper-centre sand strip
                 (.610, .120),  # Z24 — upper centre-right sand strip
-                (.790, .125),  # Z25 — upper-right sand strip
+                (.765, .105),  # Z25 — moved to the marked upper-right sand area
             ]
             if map_mode == "grass":
                 dx, dy, dtext = [], [], []
