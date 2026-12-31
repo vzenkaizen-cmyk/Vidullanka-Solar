@@ -6,7 +6,7 @@ import json
 import base64    
 import uuid        
 import hashlib    
-import hmac  
+import hmac 
 import smtplib 
 from datetime import date, datetime, timedelta    
 from email.message import EmailMessage
@@ -2558,7 +2558,7 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                 (.307, .680),  # Z12 — inset from the lower blue-zone boundary
                 (.442, .645),  # Z13 — inset from the lower-centre yellow-zone boundary
                 (.374, .755),  # Z14 — lower-middle turquoise zone; keep marker inside its own zone
-                (.725, .585),  # Z15 — moved to the red-arrow position in the sand area outside the lower-right panel boundary
+                (.587, .585),  # Z15 — moved to the red-marked sand area outside the lower-right panel boundary
                 # New sand-side grass-cutting zones surrounding the panel footprint.
                 (.245, .855),  # Z16 — lower sand strip, centre-left
                 (.105, .835),  # Z17 — lower-left sand corner
