@@ -50,7 +50,7 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-APP_TITLE = "Solar Operation and Maintenance Platform"
+APP_TITLE = "Solar Operation and Maintenance Platform" 
 DEFAULT_DB = "sqlite:///solar_maintenance.db"
 
 # Verified solar-table register supplied for each active plant.
