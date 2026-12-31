@@ -1,7 +1,7 @@
 
 import os    
 import re      
-import io        
+import io       
 import json       
 import base64    
 import uuid        
@@ -663,8 +663,8 @@ def seed_database():
             ork_plant.table_count = PLANT_TABLE_COUNTS["ORK"]
         dpv_plant = db.query(Plant).filter(Plant.code == "DPV").first()
         if dpv_plant:
-            # DPV's supplied zone reference contains 15 distinct maintenance zones.
-            dpv_plant.zone_count = 15
+            # DPV now has 25 grass-cutting zones, including 10 sand-side areas around the panel arrays.
+            dpv_plant.zone_count = 25
             dpv_plant.table_count = PLANT_TABLE_COUNTS["DPV"]
         db.commit()
 
@@ -799,7 +799,7 @@ def seed_database():
             configured_plant.table_count = PLANT_TABLE_COUNTS.get(
                 configured_plant.code, configured_plant.table_count or 80
             )
-            configured_plant.zone_count = 15 if configured_plant.code == "DPV" else 10
+            configured_plant.zone_count = 25 if configured_plant.code == "DPV" else 10
 
         db.commit()
         st.session_state["_database_seeded"] = True
@@ -2534,10 +2534,10 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
             sizex=img_width, sizey=img_height, sizing="stretch", layer="below"
         ))
         if dpv_reference:
-            # DPV: show 15 zones on grass map and table-status markers on panel map.
+            # DPV: show all 25 grass-cutting zones on the grass map and table-status markers on the panel map.
             grass_records = merged_map_records(grass_category, "Weeding Grass Cutting", "Zone")
-            # DPV has 15 mapped zones. Ignore an older cached/database zone_count of 10.
-            zone_assets = [f"Z-{i:02d}" for i in range(1, 16)]
+            # DPV has 15 existing panel-area zones plus 10 new sand-side zones.
+            zone_assets = [f"Z-{i:02d}" for i in range(1, 26)]
             # Keep every DPV grass-zone marker inside the visible solar-array
             # footprint (not on the access road or the buildings at the right).
             # Normalized centre points are aligned to the 15 actual coloured
@@ -2559,6 +2559,17 @@ def satellite_table_map_page(db, user, plant, embedded=False, task_date=None, sh
                 (.442, .645),  # Z13 — inset from the lower-centre yellow-zone boundary
                 (.374, .755),  # Z14 — lower-middle turquoise zone; keep marker inside its own zone
                 (.583, .610),  # Z15 — inset from the lower-right pink-zone boundary
+                # New sand-side grass-cutting zones surrounding the panel footprint.
+                (.245, .855),  # Z16 — lower sand strip, centre-left
+                (.105, .835),  # Z17 — lower-left sand corner
+                (.105, .665),  # Z18 — left lower sand strip
+                (.105, .485),  # Z19 — left middle sand strip
+                (.105, .300),  # Z20 — left upper sand strip
+                (.190, .155),  # Z21 — upper-left sand strip
+                (.315, .145),  # Z22 — upper centre-left sand strip
+                (.455, .125),  # Z23 — upper-centre sand strip
+                (.610, .120),  # Z24 — upper centre-right sand strip
+                (.790, .125),  # Z25 — upper-right sand strip
             ]
             if map_mode == "grass":
                 dx, dy, dtext = [], [], []
